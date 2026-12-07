@@ -1,6 +1,7 @@
 import "server-only";
 import { createSign } from "node:crypto";
 import { after } from "next/server";
+import { googleKeyPem } from "./google-key";
 import { SETTING_KEYS } from "./model";
 import { db, loadDesk } from "./db";
 
@@ -34,9 +35,15 @@ async function accessToken() {
     iat: now,
     exp: now + 3600,
   })}`;
-  // hosts often store the key with literal "\n" sequences
-  const key = String(process.env.GOOGLE_PRIVATE_KEY).replace(/\\n/g, "\n");
-  const signature = createSign("RSA-SHA256").update(unsigned).sign(key, "base64url");
+  // however it was pasted: literal "\n", quotes, the whole JSON file, or without its BEGIN and END lines
+  const key = googleKeyPem(String(process.env.GOOGLE_PRIVATE_KEY ?? ""));
+  let signature: string;
+  try {
+    if (!key) throw new Error("empty");
+    signature = createSign("RSA-SHA256").update(unsigned).sign(key, "base64url");
+  } catch {
+    throw new Error("GOOGLE_PRIVATE_KEY can't be read as a private key. Paste the private_key value from the service account's JSON key file, including its BEGIN and END lines.");
+  }
   const res = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -48,17 +55,23 @@ async function accessToken() {
   return token.value;
 }
 
+/** A refused call's message: says so when the Sheets API is off, else what to share, else Google's own words. */
+async function refusal(res: Response, share: string, what: string) {
+  const detail = (await res.text()).slice(0, 300);
+  if (res.status === 403 && /has not been used|SERVICE_DISABLED|is disabled/i.test(detail)) {
+    return new Error("The Google Sheets API isn't turned on for the service account's Google Cloud project. Turn it on in Google Cloud console (APIs & Services, Library, Google Sheets API), then try again.");
+  }
+  if (res.status === 403 || res.status === 404) return new Error(share);
+  return new Error(`Google Sheets refused the ${what} (${res.status}): ${detail.slice(0, 200)}`);
+}
+
 async function sheets(path: string, init: { method: string; body?: unknown }) {
   const res = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${sheetId()}${path}`, {
     method: init.method,
     headers: { Authorization: `Bearer ${await accessToken()}`, "Content-Type": "application/json" },
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
   });
-  if (!res.ok) {
-    const detail = (await res.text()).slice(0, 300);
-    if (res.status === 403) throw new Error(`The service account can't edit the Sheet. Share it with ${process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL} as an Editor.`);
-    throw new Error(`Google Sheets refused the update (${res.status}): ${detail}`);
-  }
+  if (!res.ok) throw await refusal(res, `The service account can't edit the Sheet. Share it with ${process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL} as an Editor.`, "update");
   return res.json() as Promise<Record<string, unknown>>;
 }
 
@@ -71,10 +84,7 @@ export async function readSheetRanges(spreadsheetId: string, ranges: string[], o
   const res = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchGet?${q}`, {
     headers: { Authorization: `Bearer ${await accessToken()}` },
   });
-  if (!res.ok) {
-    if (res.status === 403 || res.status === 404) throw new Error(`The service account can't read that sheet. Share it with ${process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL} as a Viewer.`);
-    throw new Error(`Google Sheets refused the read (${res.status}): ${(await res.text()).slice(0, 200)}`);
-  }
+  if (!res.ok) throw await refusal(res, `The service account can't read that sheet. Share it with ${process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL} as a Viewer.`, "read");
   const json = (await res.json()) as { valueRanges?: { values?: string[][] }[] };
   return Object.fromEntries(ranges.map((r, i) => [r.split("!")[0].replace(/^'|'$/g, ""), json.valueRanges?.[i]?.values ?? []]));
 }
@@ -85,10 +95,7 @@ async function sheetCall(spreadsheetId: string, path: string, method: string, bo
     headers: { Authorization: `Bearer ${await accessToken()}`, "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (!res.ok) {
-    if (res.status === 403 || res.status === 404) throw new Error(`The service account can't edit that sheet. Share it with ${process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL} as an Editor.`);
-    throw new Error(`Google Sheets refused the update (${res.status}): ${(await res.text()).slice(0, 200)}`);
-  }
+  if (!res.ok) throw await refusal(res, `The service account can't edit that sheet. Share it with ${process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL} as an Editor.`, "update");
   return res.json() as Promise<Record<string, unknown>>;
 }
 
