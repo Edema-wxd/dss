@@ -954,6 +954,20 @@ test("messages: the bell offers notifications, and the service worker shows a pu
 // one made-up account per role, signing in with the owner's password
 const roleEmail = (r: string) => `role-${r.toLowerCase().replace(/[^a-z]+/g, "-").replace(/-$/, "")}@example.test`;
 
+// the desk cards each role gets on Today
+const DESKS: Partial<Record<string, string[]>> = {
+  Admin: ["Your Admin desk"],
+  Finance: ["Your Finance desk"],
+  "Operations (EA)": ["Your Operations (EA) desk"],
+  Marketing: ["Your Marketing desk"],
+  Operations: ["Your Operations desk"],
+  "Project Manager": ["Your Project Manager desk"],
+  Sales: ["Your Sales desk"],
+  Strategist: ["Your Strategist desk"],
+  "Talent Manager": ["Your Talent desk"],
+  "Assistant (VA)": ["Your Content desk", "Your Assistant desk"],
+};
+
 // sub-pages and files that belong to an area, which must be refused along with it
 const SUB_PAGES: Partial<Record<string, string[]>> = {
   team: ["/savvy-hq/team/leave"],
@@ -980,6 +994,14 @@ test("every role sees exactly its areas, and is turned back from the rest even b
     // the sidebar lists exactly the areas this role opens, nothing more
     const hrefs = await sidebar(page).locator("nav a").evaluateAll((as) => as.map((a) => a.getAttribute("href")));
     expect(hrefs.sort(), r).toEqual(mine.map(areaHref).sort());
+    // Today: a desk card for each role's desk (owners have the Command centre), and who's available with Team
+    // Today streams in, so wait for its greeting before counting what's on it
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Your plate" })).toBeVisible();
+    const desks = page.locator('section[aria-label$=" desk"]');
+    await expect(desks, `${r} desks`).toHaveCount((DESKS[r] ?? []).length);
+    expect(await desks.evaluateAll((ss) => ss.map((x) => x.getAttribute("aria-label"))), `${r} desks`).toEqual(DESKS[r] ?? []);
+    await expect(page.getByRole("heading", { name: "Who's available" }), `${r} availability`).toHaveCount(mine.includes("team") ? 1 : 0);
     // everything else sends them back to Today, typed straight into the address bar
     for (const m of MODULES.filter((x) => BUILT.includes(x.key) && !mine.includes(x.key))) {
       for (const path of [areaHref(m.key), ...(SUB_PAGES[m.key] ?? [])]) {

@@ -12,6 +12,10 @@ import type { ClientLite, ContactLite, KpiWithState, Standup, Task } from "@/lib
 import { formatKpi, minutes, relDay, sortTasks } from "@/lib/hq/work";
 import { cn } from "@/lib/utils";
 import { useFocus } from "./focus";
+import type { TeamPerson } from "@/lib/hq/leave";
+import { type LeaveItem, dayMode } from "@/lib/hq/leave-model";
+import type { DeskCard } from "@/lib/hq/role-desk";
+import { Availability } from "./leave";
 import { type PlanCard, PlanTodayCard } from "./plan";
 import { Bar, CardHead, Dialog, DueChip, EmptyNote, Pill, useRun } from "./kit";
 import { TaskEditor, TaskRow, type WorkProps } from "./tasks";
@@ -28,6 +32,8 @@ export type TodayProps = {
   kpis: KpiWithState[];
   hours: number;
   plan: PlanCard;
+  desk: DeskCard[];
+  availability: { people: TeamPerson[]; items: LeaveItem[] } | null;
 };
 
 /** The moving strip. HQ keeps it to Today and the sign-in screen; working pages stay calm. */
@@ -176,6 +182,9 @@ export function TodayView(p: TodayProps) {
         </div>
 
         <div className="grid content-start gap-4">
+          {p.desk.map((c) => (
+            <RoleDeskCard key={c.role} c={c} />
+          ))}
           <PlanTodayCard p={p.plan} />
           <Calls calls={p.calls} today={w.today} />
           {p.cards.map((c) => (
@@ -245,6 +254,17 @@ export function TodayView(p: TodayProps) {
           )}
         </div>
       </div>
+
+      {p.availability && (
+        <div className="mt-4">
+          <Availability
+            people={p.availability.people}
+            items={p.availability.items}
+            today={w.today}
+            mode={(id, d) => dayMode(p.availability!.items, id, p.availability!.people.find((x) => x.id === id)!.pattern, d)}
+          />
+        </div>
+      )}
 
       <TaskEditor task={editing} w={w} onClose={() => setEditing(null)} />
       <SwapThree open={swapping} onClose={() => setSwapping(false)} tasks={open} current={topIds} />
@@ -420,6 +440,51 @@ function Calls({ calls, today }: { calls: ContactLite[]; today: string }) {
       ) : (
         <EmptyNote title="No follow-ups due.">Set a next follow-up on any contact and it lands here on the day.</EmptyNote>
       )}
+    </Panel>
+  );
+}
+
+const TINT: Record<DeskCard["tint"], string> = {
+  rose: "bg-pink",
+  sunset: "bg-orange",
+  lime: "bg-lime",
+  sky: "bg-[#5568af]",
+  ink: "bg-ink",
+  aqua: "bg-aqua",
+};
+
+/** "Your Sales desk": three numbers and the first few things to act on, for one of their roles. */
+function RoleDeskCard({ c }: { c: DeskCard }) {
+  return (
+    <Panel>
+      <section aria-label={`Your ${c.role} desk`}>
+        <div className="mb-3 flex items-center gap-2">
+          <span aria-hidden className={cn("size-2.5 rounded-full", TINT[c.tint])} />
+          <span className="text-xs font-bold tracking-[0.08em] uppercase">Your {c.role} desk</span>
+          <span className="flex-1" />
+          <Link href={c.href} className="inline-flex items-center gap-1 text-sm font-semibold text-pink underline">
+            {c.action} <ArrowRight className="size-3.5" aria-hidden />
+          </Link>
+        </div>
+        <dl className="mb-2 grid grid-cols-3 gap-2">
+          {c.nums.map((n) => (
+            <div key={n.label} className="flex flex-col-reverse rounded-xl bg-paper/70 px-2.5 py-2">
+              <dt className="text-xs leading-tight text-slate">{n.label}</dt>
+              <dd className={cn("font-display text-2xl font-bold tabular-nums", n.hot && Number(n.n) > 0 && "text-pink")}>{n.n}</dd>
+            </div>
+          ))}
+        </dl>
+        {c.items.length ? (
+          c.items.map((x, i) => (
+            <Link key={i} href={x.href} className="block border-t border-ink/10 py-2 first:border-t-0 hover:text-pink">
+              <b className="block truncate text-sm font-semibold">{x.title}</b>
+              <span className="text-xs text-slate">{x.sub}</span>
+            </Link>
+          ))
+        ) : (
+          <p className="text-sm text-slate">Nothing needs you here right now.</p>
+        )}
+      </section>
     </Panel>
   );
 }
