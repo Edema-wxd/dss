@@ -1059,3 +1059,37 @@ test("roles that don't see money get no amounts in their pages, not even hidden 
     for (const path of PAGES.filter((p) => mine.includes(area(p)))) expect(await leaks(path), `${r} at ${path}`).toEqual([]);
   }
 });
+
+test("leave reasons and handover notes reach only the requester, their relief and the owner", async ({ page, context }) => {
+  // a made-up request with text nothing else uses, so finding it in a page means it leaked
+  const SECRET = { note: "Leave test note: wisdom tooth out", reliefNote: "Leave test relief: happy to", doneText: "Leave test done: filed it", todoText: "Leave test todo: chase it", reply: "Leave test reply: get well", task: "leave-test-task" };
+  const sql = connect(E2E_DATABASE_URL);
+  const [tia] = await sql.query(`select id::int from desk_users where email = $1`, [TIA.email]);
+  const [relief] = await sql.query(`select id::int from desk_users where email = $1`, [roleEmail("Marketing")]);
+  await sql.query(
+    `insert into hq_leave (id, user_id, type, start_date, end_date, relief_id, relief_answer, relief_note, done_text, todo_text, handover, note, status, reply, created_by)
+     values ('leave-test', $1, 'leave', '2027-03-01', '2027-03-03', $2, 'accepted', $3, $4, $5, $6, $7, 'approved', $8, $1) on conflict (id) do nothing`,
+    [tia.id, relief.id, SECRET.reliefNote, SECRET.doneText, SECRET.todoText, [SECRET.task], SECRET.note, SECRET.reply],
+  );
+  await disconnect();
+
+  const seen = async (path: string) => {
+    const body = await (await page.request.get(path)).text();
+    expect(body, `${path} renders the leave calendar or attendance`).toMatch(/Who.{0,12}s available|Attendance/);
+    return Object.values(SECRET).filter((s) => body.includes(s));
+  };
+  const all = Object.values(SECRET);
+
+  for (const who of [OWNER, TIA, { email: roleEmail("Marketing"), password: OWNER.password }]) {
+    await context.clearCookies();
+    await signedIn(page, who);
+    expect(await seen("/savvy-hq/team/leave"), who.email).toEqual(all);
+  }
+
+  // a team member with no part in it sees that Tia is off and when, but none of the text
+  await context.clearCookies();
+  await signedIn(page, STAFF);
+  const body = await (await page.request.get("/savvy-hq/team/leave")).text();
+  expect(body).toContain("2027-03-01");
+  for (const path of ["/savvy-hq/team/leave", "/savvy-hq/time"]) expect(await seen(path), path).toEqual([]);
+});

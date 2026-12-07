@@ -6,6 +6,7 @@ import { TimeView } from "@/components/hq/time";
 import { NotConfiguredError } from "@/lib/desk/db";
 import { requireModule } from "@/lib/desk/auth";
 import { isOwner } from "@/lib/hq/access";
+import { leaveFor } from "@/lib/hq/leave-model";
 import { loadAttendance } from "./load";
 
 export default function TimePage() {
@@ -24,7 +25,9 @@ async function Time() {
     await connection();
     const user = await requireModule("time");
     const a = await loadAttendance(user);
-    props = { ...a, me: { id: user.id, owner: isOwner(user.roles) }, serverNow: new Date().toISOString() };
+    const me = { id: user.id, owner: isOwner(user.roles) };
+    // the attendance view only needs who's off and when; reasons and handover notes stay on leave you're part of
+    props = { ...a, items: a.items.map((l) => leaveFor(l, me)), me, serverNow: new Date().toISOString() };
   } catch (e) {
     if (e instanceof NotConfiguredError) return <DeskSetupNotice />;
     throw e;

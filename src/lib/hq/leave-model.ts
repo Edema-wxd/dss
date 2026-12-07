@@ -81,6 +81,16 @@ export type LeaveItem = {
 const lastDay = (l: Pick<LeaveItem, "start" | "end">) => l.end || l.start;
 export const covers = (l: Pick<LeaveItem, "start" | "end">, day: string) => day >= l.start && day <= lastDay(l);
 
+/**
+ * What one viewer may see of a leave item. The requester, their relief officer and owners (who approve leave)
+ * get it whole; everyone else gets only who's off, when, the type, status and who's covering, so reasons,
+ * handover notes and the owner's reply stay with the people involved. Public holidays (no person) stay whole.
+ */
+export function leaveFor(l: LeaveItem, viewer: { id: number; owner: boolean }): LeaveItem {
+  if (viewer.owner || l.userId === null || l.userId === viewer.id || l.reliefId === viewer.id) return l;
+  return { ...l, reliefNote: "", doneText: "", todoText: "", handover: [], note: "", reply: "" };
+}
+
 export const isShift = (l: Pick<LeaveItem, "type">) => l.type === "shift";
 /** Annual leave needs a relief officer to agree before the owner decides. */
 export const needsRelief = (l: Pick<LeaveItem, "type">) => l.type === "leave";
