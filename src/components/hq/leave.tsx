@@ -462,7 +462,8 @@ function StatusPill({ l, reliefName }: { l: LeaveItem; reliefName: string }) {
   return <Pill tone="warn">Waiting for the owner</Pill>;
 }
 
-function Availability({ people, items, today, mode }: { people: TeamPerson[]; items: LeaveItem[]; today: string; mode: (id: number, d: string) => DayKind }) {
+/** Who's in over the next 7 days, from each person's usual week and approved leave. Also on Today. */
+export function Availability({ people, items, today, mode }: { people: TeamPerson[]; items: LeaveItem[]; today: string; mode: (id: number, d: string) => DayKind }) {
   const days = Array.from({ length: 7 }, (_, i) => addDays(today, i));
   const away = people.map((p) => ({ p, l: onLeave(items, p.id, today) })).filter((x) => x.l && x.l.userId !== null);
   return (

@@ -5,12 +5,13 @@ import { NotConfiguredError } from "@/lib/desk/db";
 import { requireModule } from "@/lib/desk/auth";
 import { getStandups, kpiStates, listClients, listContacts, listKpis, listPeople, listTasks } from "@/lib/hq/data";
 import { loadWork } from "@/lib/hq/load";
+import { loadRoleDesk } from "@/lib/hq/role-desk-load";
 import { contactNoMoney } from "@/lib/hq/money-filter";
 import { addDays, lagosHour } from "@/lib/hq/work";
 
 import { BUILT, MODULES, canUse, isOwner, modulesFor, seesMoney, withBorrowed } from "@/lib/hq/access";
 import { listLeave, listTeamPatterns } from "@/lib/hq/leave";
-import { coveringFor, dayMode, isShift, lvLabel, onLeave, readyForOwner, reliefState, usualMode } from "@/lib/hq/leave-model";
+import { type LeaveItem, coveringFor, dayMode, isShift, lvLabel, onLeave, readyForOwner, reliefState, usualMode } from "@/lib/hq/leave-model";
 import { listCycles, listTactics } from "@/lib/hq/plan";
 import { currentCycle, weekNo } from "@/lib/hq/plan-model";
 import { listClientsFull, listContracts } from "@/lib/hq/sales";
@@ -93,7 +94,8 @@ async function Today() {
     ]);
     const h = lagosHour();
     const banners: { text: string; href: string; action: string }[] = [];
-    leaveBanners(banners, user, w.today, ...(await Promise.all([listLeave(), listTeamPatterns()])));
+    const [leave, team] = await Promise.all([listLeave(), listTeamPatterns()]);
+    leaveBanners(banners, user, w.today, leave, team);
     if (isOwner(user.roles))
       for (const c of (await listClientsFull()).filter((c) => c.onb?.status === "submitted"))
         banners.push({ text: `${c.name} is ready for your onboarding sign-off.`, href: `/savvy-hq/clients/${c.id}`, action: "Review" });
@@ -166,6 +168,19 @@ async function Today() {
         (c) => c.leadId === user.id && LIVE.includes(c.status) && ((c.nextDate && c.nextDate <= addDays(w.today, 3)) || c.health === "risk"),
       ),
       kpis: await kpiStates(kpis.filter((k) => k.ownerId === user.id), w.today),
+      // "Your desk": a card for each of their roles (none for owners, who have the Command centre)
+      desk: await loadRoleDesk(user, w.today, leave, team),
+      // who's in over the next week, for everyone with Team: only who's off and when, no notes or reasons
+      availability: canUse(user.roles, "team")
+        ? {
+            people: team
+              .filter((x) => !x.roles.includes("Contractor") || x.id === user.id)
+              .map((x) => ({ id: x.id, name: x.name, roles: [], title: "", pattern: x.pattern, patternSet: true, patternReq: null, leaveDays: null })),
+            items: leave
+              .filter((l) => (isShift(l) ? l.status === "accepted" : l.status === "approved"))
+              .map((l): LeaveItem => ({ ...l, reliefAnswer: "", reliefNote: "", doneText: "", todoText: "", handover: [], note: "", reply: "", createdAt: "" })),
+          }
+        : null,
       hours: people.find((p) => p.id === user.id)?.hours || 6,
     };
   } catch (e) {
