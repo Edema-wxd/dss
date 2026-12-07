@@ -728,6 +728,13 @@ const HQ = [
     last_ok timestamptz
   )`,
   `create index if not exists hq_push_subs_user on hq_push_subs (user_id)`,
+  /* the DSS HQ Records sheet's rows as last written by the two-way sync, to tell who changed what */
+  `create table if not exists hq_sheet_rows (
+    tab text not null,
+    row_id text not null,
+    cells jsonb not null,
+    primary key (tab, row_id)
+  )`,
 
   /* leave and availability: requests, relief cover, public holidays (no person) and day changes (type shift) */
   `alter table desk_users add column if not exists pattern_req jsonb`,

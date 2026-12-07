@@ -62,9 +62,12 @@ async function sheets(path: string, init: { method: string; body?: unknown }) {
   return res.json() as Promise<Record<string, unknown>>;
 }
 
-/** Reads several ranges from any sheet shared with the service account (at least as a Viewer). */
-export async function readSheetRanges(spreadsheetId: string, ranges: string[]): Promise<Record<string, string[][]>> {
-  const q = ranges.map((r) => `ranges=${encodeURIComponent(r)}`).join("&");
+/**
+ * Reads several ranges from any sheet shared with the service account (at least as a Viewer).
+ * `raw` reads numbers as numbers and dates as Sheets date numbers, not as they're formatted.
+ */
+export async function readSheetRanges(spreadsheetId: string, ranges: string[], opts: { raw?: boolean } = {}): Promise<Record<string, string[][]>> {
+  const q = ranges.map((r) => `ranges=${encodeURIComponent(r)}`).join("&") + (opts.raw ? "&valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER" : "");
   const res = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchGet?${q}`, {
     headers: { Authorization: `Bearer ${await accessToken()}` },
   });
@@ -73,7 +76,7 @@ export async function readSheetRanges(spreadsheetId: string, ranges: string[]): 
     throw new Error(`Google Sheets refused the read (${res.status}): ${(await res.text()).slice(0, 200)}`);
   }
   const json = (await res.json()) as { valueRanges?: { values?: string[][] }[] };
-  return Object.fromEntries(ranges.map((r, i) => [r.split("!")[0], json.valueRanges?.[i]?.values ?? []]));
+  return Object.fromEntries(ranges.map((r, i) => [r.split("!")[0].replace(/^'|'$/g, ""), json.valueRanges?.[i]?.values ?? []]));
 }
 
 async function sheetCall(spreadsheetId: string, path: string, method: string, body?: unknown) {

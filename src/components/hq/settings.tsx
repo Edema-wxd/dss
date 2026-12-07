@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { Download } from "lucide-react";
-import { saveGoals, saveProfile } from "@/app/savvy-hq/(hq)/settings/actions";
+import { saveGoals, saveProfile, syncSheetNowAction } from "@/app/savvy-hq/(hq)/settings/actions";
+import type { SyncStatus } from "@/lib/hq/records-sheet";
 import { Field, Panel, btn, fieldClass } from "@/components/desk/ui";
 import type { GeneralSettings, Person, Workday } from "@/lib/hq/data";
 import { cn } from "@/lib/utils";
@@ -18,6 +19,7 @@ type Props = {
   workday: Workday;
   backupDays: number | null;
   invoice: InvoiceSettings | null;
+  sheet: { on: boolean; url: string; last: SyncStatus | null } | null;
 };
 
 function useForm<T extends Record<string, string>>(initial: T) {
@@ -26,7 +28,7 @@ function useForm<T extends Record<string, string>>(initial: T) {
   return { d, bind };
 }
 
-export function SettingsView({ me, canEditGoals, owner, general, workday, backupDays, invoice }: Props) {
+export function SettingsView({ me, canEditGoals, owner, general, workday, backupDays, invoice, sheet }: Props) {
   const { run, pending } = useRun();
   const profile = useForm({
     name: me.name,
@@ -70,6 +72,8 @@ export function SettingsView({ me, canEditGoals, owner, general, workday, backup
           </div>
         </Panel>
       )}
+
+      {sheet && <RecordsSheet {...sheet} />}
 
       <Panel>
         <form
@@ -158,5 +162,55 @@ export function SettingsView({ me, canEditGoals, owner, general, workday, backup
       )}
       {invoice && <InvoiceDetails s={invoice} />}
     </div>
+  );
+}
+
+/** The DSS HQ Records sheet, synced both ways: when it last ran, what it did, and Sync now. */
+function RecordsSheet({ on, url, last }: { on: boolean; url: string; last: SyncStatus | null }) {
+  const { run, pending } = useRun();
+  const when = last ? new Date(last.at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Africa/Lagos" }) : "";
+  const did = last
+    ? [
+        last.updated && `${last.updated} change${last.updated === 1 ? "" : "s"} from the sheet`,
+        last.created && `${last.created} new row${last.created === 1 ? "" : "s"}`,
+        last.conflicts && `${last.conflicts} edit${last.conflicts === 1 ? "" : "s"} kept as in HQ`,
+        last.putBack && `${last.putBack} read-only cell${last.putBack === 1 ? "" : "s"} put back`,
+      ].filter(Boolean)
+    : [];
+  return (
+    <Panel className={cn(last && !last.ok ? "border-pink" : "")}>
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <h2 className="text-lg font-bold">DSS HQ Records sheet</h2>
+          <p className="text-sm text-slate">
+            {on
+              ? "Synced both ways every two hours from 07:03 to 21:03 and at 23:17 Lagos. Edits in the sheet come into HQ; if HQ changed the same cell too, HQ's version stays and the sheet edit is logged in Activity. Money cells are read-only in the sheet."
+              : "Not set up on this server yet: it needs HQ_RECORDS_SHEET_ID and the Google service account."}
+          </p>
+          {last && (
+            <p className="mt-1 text-sm">
+              {last.ok ? "Last synced" : "Last try failed"} {when} Lagos{did.length ? `: ${did.join(", ")}.` : last.ok ? ". Nothing new in the sheet." : "."}
+            </p>
+          )}
+          {last && last.problems.length > 0 && (
+            <ul className="mt-1 list-disc pl-5 text-xs text-slate">
+              {last.problems.slice(0, 5).map((p, i) => (
+                <li key={i}>{p}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+        {url && (
+          <a href={url} target="_blank" rel="noreferrer" className={cn(btn.base, btn.plain)}>
+            Open the sheet
+          </a>
+        )}
+        {on && (
+          <button type="button" disabled={pending} onClick={() => run(syncSheetNowAction)} className={cn(btn.base, btn.primary)}>
+            {pending ? "Syncing…" : "Sync now"}
+          </button>
+        )}
+      </div>
+    </Panel>
   );
 }

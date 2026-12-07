@@ -4,7 +4,8 @@ import { refresh } from "next/cache";
 import type { ActionResult } from "@/app/savvy-hq/actions";
 import { requireModule } from "@/lib/desk/auth";
 import * as store from "@/lib/desk/db";
-import { canEditGoals } from "@/lib/hq/access";
+import { canEditGoals, isOwner } from "@/lib/hq/access";
+import { recordsSheetOn, syncRecordsSheetNow } from "@/lib/hq/records-sheet";
 import * as data from "@/lib/hq/data";
 
 const fail = (error: string): ActionResult => ({ ok: false, error });
@@ -69,4 +70,17 @@ export async function saveGoals(input: Record<string, unknown>): Promise<ActionR
   await store.audit({ actor: user.name, actorEmail: user.email, action: "settings.hq", target: "settings/general", summary: "Changed the goals, exchange rates or working hours", changes: null });
   refresh();
   return { ok: true, message: "Saved." };
+}
+
+/** The owner's "Sync now" for the DSS HQ Records sheet, instead of waiting for the next run. */
+export async function syncSheetNowAction(): Promise<ActionResult> {
+  const user = await requireModule("settings");
+  if (!isOwner(user.roles)) return { ok: false, error: "Only an owner syncs the Records sheet." };
+  if (!recordsSheetOn()) return { ok: false, error: "The Records sheet isn't set up on this server yet." };
+  const r = await syncRecordsSheetNow();
+  await store.audit({ actor: user.name, actorEmail: user.email, action: "sheet.sync", target: "DSS HQ Records", summary: `${user.name} synced the Records sheet`, changes: null });
+  refresh();
+  if (!r.ok) return { ok: false, error: r.problems[r.problems.length - 1] ?? "The sync didn't finish." };
+  const bits = [r.updated && `${r.updated} change${r.updated === 1 ? "" : "s"} from the sheet`, r.created && `${r.created} new row${r.created === 1 ? "" : "s"}`, r.conflicts && `${r.conflicts} kept as in HQ`].filter(Boolean);
+  return { ok: true, message: bits.length ? `Synced: ${bits.join(", ")}.` : "Synced. Nothing new in the sheet." };
 }
