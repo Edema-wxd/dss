@@ -6,6 +6,7 @@ import { PageHeader } from "@/components/hq/shell";
 import { NotConfiguredError, db } from "@/lib/desk/db";
 import { requireModule } from "@/lib/desk/auth";
 import { seesMoney } from "@/lib/hq/access";
+import { contactNoMoney } from "@/lib/hq/money-filter";
 import { backfillApplications } from "@/lib/hq/crm-sync";
 import { loadWork } from "@/lib/hq/load";
 import { listContactsFull } from "@/lib/hq/sales";
@@ -34,7 +35,8 @@ async function Crm() {
       listContactsFull(),
       (await db()).query(`select id, name from hq_talents where coalesce(status, '') <> 'ended' order by name`) as Promise<{ id: string; name: string }[]>,
     ]);
-    props = { w, contacts, talents, money: seesMoney(user.roles) };
+    const money = seesMoney(user.roles);
+    props = { w, contacts: money ? contacts : contacts.map(contactNoMoney), talents, money };
   } catch (e) {
     if (e instanceof NotConfiguredError) return <DeskSetupNotice />;
     throw e;

@@ -6,6 +6,7 @@ import { PageHeader } from "@/components/hq/shell";
 import { NotConfiguredError } from "@/lib/desk/db";
 import { requireModule } from "@/lib/desk/auth";
 import { isOwner, seesMoney } from "@/lib/hq/access";
+import { clientNoMoney } from "@/lib/hq/money-filter";
 import { listTasks } from "@/lib/hq/data";
 import { loadWork } from "@/lib/hq/load";
 import { getOnbTemplate, listClientsFull } from "@/lib/hq/sales";
@@ -29,9 +30,11 @@ async function Clients() {
   try {
     const user = await requireModule("clients");
     const [w, clients, tasks, template] = await Promise.all([loadWork(user), listClientsFull(), listTasks(), getOnbTemplate()]);
+    const money = seesMoney(user.roles);
     props = {
       w,
-      clients,
+      // fees stay on the server for roles that don't see money
+      clients: money ? clients : clients.map(clientNoMoney),
       tasks: tasks.filter((t) => t.clientId),
       money: seesMoney(user.roles),
       owner: isOwner(user.roles),

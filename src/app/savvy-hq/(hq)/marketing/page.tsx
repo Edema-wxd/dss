@@ -3,6 +3,8 @@ import { DeskSetupNotice } from "@/components/desk/setup-notice";
 import { MarketingOverview } from "@/components/hq/marketing";
 import { listAccounts, listAds, listDailyStats, listMonthStats, listPosts } from "@/lib/hq/marketing";
 import { listContactsFull } from "@/lib/hq/sales";
+import { seesMoney } from "@/lib/hq/access";
+import { adNoMoney } from "@/lib/hq/money-filter";
 import { lagosToday } from "@/lib/hq/work";
 import { NotConfiguredError } from "@/lib/desk/db";
 import { requireMarketingDashboard } from "@/lib/hq/marketing-guard";
@@ -29,7 +31,8 @@ async function Tab() {
       stats,
       daily,
       posts,
-      ads,
+      // budget, spend and revenue stay on the server for roles that don't see money
+      ads: seesMoney(user.roles) ? ads : ads.map(adNoMoney),
       leads: contacts.map((c) => ({ source: c.source, createdAt: c.createdAt, won: c.stage === "won" })),
       today: lagosToday(),
       addAccountHref: "/savvy-hq/marketing/accounts",

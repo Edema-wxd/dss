@@ -8,7 +8,7 @@ import { label } from "@/lib/hq/sales-model";
 import * as sales from "@/lib/hq/sales";
 import * as talent from "@/lib/hq/talent";
 import { COSTS, MEDIA_STATUS, MEDIA_TYPES, PITCH_STATUS, REGIONS, addToList, mediaStatusAfterPitch } from "@/lib/hq/talent-model";
-import { canUse, isOwner, marketingTabsFor } from "@/lib/hq/access";
+import { canUse, isOwner, marketingTabsFor, seesMoney } from "@/lib/hq/access";
 import * as mkt from "@/lib/hq/marketing";
 import { AD_OBJ, AD_PLATFORMS, AD_STATUS, NEWS_TAGS, PLATFORMS, POST_FORMATS, POST_STATUS } from "@/lib/hq/marketing-model";
 import { patchGeneral } from "@/lib/hq/data";
@@ -235,7 +235,12 @@ export async function saveAdAction(id: string | null, input: Record<string, unkn
       end: date(input.end),
       notes: text(input.notes, 2000),
       clientId: text(input.clientId, 40) || null,
-      ...Object.fromEntries(["budget", "spend", "impressions", "clicks", "leads", "conversions", "revenue"].map((k) => [k, n(input[k])])),
+      ...Object.fromEntries(["impressions", "clicks", "leads", "conversions"].map((k) => [k, n(input[k])])),
+      // Amounts: someone who doesn't see money gets them blank in the form, so a blank keeps what's
+      // stored and a number they type replaces it.
+      ...Object.fromEntries(
+        (["budget", "spend", "revenue"] as const).map((k) => [k, !seesMoney(user.roles) && n(input[k]) === null ? (before?.[k] ?? null) : n(input[k])]),
+      ),
     },
     user.id,
   );

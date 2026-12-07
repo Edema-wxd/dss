@@ -10,7 +10,10 @@ import { type ModuleKey, type Role, canUse, cleanRoles, isOwner, withBorrowed } 
 // httpOnly cookie, stored hashed in desk_sessions so a database leak can't be replayed.
 
 export const SESSION_COOKIE = "dss_desk";
-const SESSION_DAYS = 14;
+/** A sign-in lasts a day from when it started, used or not: everyone signs in again each day. */
+export const SESSION_HOURS = 24;
+/** Signed in on at most this many devices; a new sign-in ends the oldest beyond it. */
+export const MAX_SESSIONS = 2;
 
 const scrypt = promisify(scryptCb) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
 
@@ -103,10 +106,16 @@ export async function signIn(email: string, password: string) {
 
 export async function startSession(userId: number) {
   const token = randomBytes(32).toString("base64url");
-  const expires = new Date(Date.now() + SESSION_DAYS * 864e5);
+  const expires = new Date(Date.now() + SESSION_HOURS * 36e5);
   const q = await db();
   await q.query(`delete from desk_sessions where expires < now()`);
   await q.query(`insert into desk_sessions (token_hash, user_id, expires) values ($1, $2, $3)`, [sha256(token), userId, expires]);
+  // a third device signs out the oldest (every session lasts the same time, so the latest to expire are the newest)
+  await q.query(
+    `delete from desk_sessions where user_id = $1 and token_hash not in
+       (select token_hash from desk_sessions where user_id = $1 order by expires desc limit $2)`,
+    [userId, MAX_SESSIONS],
+  );
   (await cookies()).set(SESSION_COOKIE, token, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",

@@ -81,6 +81,10 @@ const DESK = [
     user_id bigint not null references desk_users(id) on delete cascade,
     expires timestamptz not null
   )`,
+  /* at most two devices each: keep the two newest (before the next step evens out their expiry) */
+  `delete from desk_sessions s where (select count(*) from desk_sessions t where t.user_id = s.user_id and t.expires > s.expires) >= 2`,
+  /* sign-ins now last a day: shorten any longer ones made before that (never lengthens one) */
+  `update desk_sessions set expires = now() + interval '1 day' where expires > now() + interval '1 day'`,
   `create table if not exists desk_audit (
     id bigserial primary key,
     at timestamptz not null default now(),
