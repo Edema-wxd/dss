@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import type { InvoiceSettings } from "@/lib/hq/invoice-model";
 import { InvoiceDetails } from "./invoice-settings";
 import { Pill, useRun } from "./kit";
+import { NumberInput } from "@/components/ui/number-input";
 
 type Props = {
   me: Person;
@@ -101,7 +102,7 @@ export function SettingsView({ me, canEditGoals, owner, general, workday, backup
             </select>
           </Field>
           <Field label="Focused hours you can give in a day" hint="Today's load bar measures your plan against this.">
-            <input type="number" min={1} max={12} className={fieldClass} {...profile.bind("hours")} />
+            <NumberInput min={1} max={12} className={fieldClass} {...profile.bind("hours")} />
           </Field>
           <Field label="WhatsApp number">
             <input inputMode="tel" className={fieldClass} {...profile.bind("whatsapp")} />
@@ -126,14 +127,14 @@ export function SettingsView({ me, canEditGoals, owner, general, workday, backup
               <p className="text-sm text-slate">The goals feed the Command centre. Foreign currency counts toward them once its rate is set. Working hours set lateness and full or half days in Attendance.</p>
             </div>
             <Field label="Monthly revenue goal (₦)">
-              <input type="number" min={0} className={fieldClass} {...goals.bind("monthlyGoal")} />
+              <NumberInput min={0} className={fieldClass} {...goals.bind("monthlyGoal")} />
             </Field>
             <Field label="Annual revenue goal (₦)">
-              <input type="number" min={0} className={fieldClass} {...goals.bind("annualGoal")} />
+              <NumberInput min={0} className={fieldClass} {...goals.bind("annualGoal")} />
             </Field>
             {(["USD", "GBP", "EUR", "CAD"] as const).map((c) => (
               <Field key={c} label={`₦ per 1 ${c}`}>
-                <input type="number" min={0} step="any" placeholder="Today's rate" className={fieldClass} {...goals.bind(`fx${c}`)} />
+                <NumberInput min={0} step="any" placeholder="Today's rate" className={fieldClass} {...goals.bind(`fx${c}`)} />
               </Field>
             ))}
             <Field label="Workday starts">
@@ -143,13 +144,13 @@ export function SettingsView({ me, canEditGoals, owner, general, workday, backup
               <input type="time" className={fieldClass} {...goals.bind("end")} />
             </Field>
             <Field label="Hours worked for a full day">
-              <input type="number" min={1} max={16} step="0.25" className={fieldClass} {...goals.bind("fullHours")} />
+              <NumberInput min={1} max={16} step="0.25" className={fieldClass} {...goals.bind("fullHours")} />
             </Field>
             <Field label="Hours worked for a half day">
-              <input type="number" min={0.5} max={12} step="0.25" className={fieldClass} {...goals.bind("halfHours")} />
+              <NumberInput min={0.5} max={12} step="0.25" className={fieldClass} {...goals.bind("halfHours")} />
             </Field>
             <Field label="Minutes of grace before someone is late">
-              <input type="number" min={0} max={120} className={fieldClass} {...goals.bind("grace")} />
+              <NumberInput min={0} max={120} className={fieldClass} {...goals.bind("grace")} />
             </Field>
             <Field label="Studio Desk link (client portal)">
               <input type="url" placeholder="https://" className={fieldClass} {...goals.bind("studioDesk")} />

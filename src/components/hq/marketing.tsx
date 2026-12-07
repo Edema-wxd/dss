@@ -48,6 +48,7 @@ import { cn } from "@/lib/utils";
 import { TrendChart } from "./charts";
 import { Bar, Dialog, EmptyNote, Pill, useRun } from "./kit";
 import type { WorkProps } from "./tasks";
+import { NumberInput } from "@/components/ui/number-input";
 
 /** An ad, possibly without its amounts (for someone who doesn't see money), with its ratios. */
 type AdRow = Ad & Partial<AdRatios>;
@@ -411,7 +412,7 @@ function AccountForm({ a, w, onDone }: { a: Partial<Account>; w: WorkProps; onDo
         <input type="url" className={fieldClass} {...bind("url")} />
       </Field>
       <Field label="Follower goal">
-        <input type="number" min={0} className={fieldClass} {...bind("goal")} />
+        <NumberInput min={0} className={fieldClass} {...bind("goal")} />
       </Field>
       <Field label="Looked after by">
         <select className={fieldClass} {...bind("ownerId")}>
@@ -456,7 +457,7 @@ function StatForm({ a, month, existing, onDone }: { a: Account; month: string; e
       <p className="text-sm text-slate sm:col-span-2">Copy these from the platform&apos;s insights for the whole month.</p>
       {keys.map(([k, l]) => (
         <Field key={k} label={l} hint={k === "leads" ? "DMs or emails that asked about working with DSS" : undefined}>
-          <input type="number" min={0} required={k === "followers"} value={d[k]} onChange={(e) => setD((x) => ({ ...x, [k]: e.target.value }))} className={fieldClass} />
+          <NumberInput min={0} required={k === "followers"} value={d[k]} onChange={(e) => setD((x) => ({ ...x, [k]: e.target.value }))} className={fieldClass} />
         </Field>
       ))}
       <button type="submit" disabled={pending} className={cn(btn.base, btn.primary, "justify-self-start")}>
@@ -774,16 +775,16 @@ function PostForm({ p, pillars, w, onDone }: { p: Partial<Post>; pillars: string
         <textarea rows={2} className={fieldClass} {...bind("caption")} />
       </Field>
       <Field label="Reach" hint="After it's published">
-        <input type="number" min={0} className={fieldClass} {...bind("reach")} />
+        <NumberInput min={0} className={fieldClass} {...bind("reach")} />
       </Field>
       <Field label="Engagements" hint="Likes, comments, saves, shares">
-        <input type="number" min={0} className={fieldClass} {...bind("engagements")} />
+        <NumberInput min={0} className={fieldClass} {...bind("engagements")} />
       </Field>
       <Field label="Saves">
-        <input type="number" min={0} className={fieldClass} {...bind("saves")} />
+        <NumberInput min={0} className={fieldClass} {...bind("saves")} />
       </Field>
       <Field label="Leads or DMs">
-        <input type="number" min={0} className={fieldClass} {...bind("leads")} />
+        <NumberInput min={0} className={fieldClass} {...bind("leads")} />
       </Field>
       <div className="flex gap-2 sm:col-span-2">
         <button type="submit" disabled={pending} className={cn(btn.base, btn.primary)}>
@@ -898,7 +899,7 @@ function AdForm({ a, clients, fin, money, onDone }: { a: Partial<Ad>; clients: {
   const hidden = (k: keyof typeof d) => !money && Boolean(a.id) && (k === "budget" || k === "spend" || k === "revenue");
   const numField = (k: keyof typeof d, l: string) => (
     <Field label={l}>
-      <input type="number" min={0} className={fieldClass} placeholder={hidden(k) ? "Hidden. Leave blank to keep it" : undefined} {...bind(k)} />
+      <NumberInput min={0} className={fieldClass} placeholder={hidden(k) ? "Hidden. Leave blank to keep it" : undefined} {...bind(k)} />
     </Field>
   );
   return (

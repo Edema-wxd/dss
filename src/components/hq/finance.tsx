@@ -56,6 +56,7 @@ import { addDays, compactNaira } from "@/lib/hq/work";
 import { CHART, ColumnChart, Sparkline } from "./charts";
 import { cn } from "@/lib/utils";
 import { Bar, CardHead, Dialog, EmptyNote, Pill, useRun } from "./kit";
+import { NumberInput } from "@/components/ui/number-input";
 
 const TABS = [
   ["overview", "Overview"],
@@ -484,8 +485,7 @@ function Budget({ f, m, goal }: { f: F; m: string; goal: number }) {
                   <tr key={k} className="border-t border-ink/10">
                     <td className="py-1.5 pr-2">{catLabel(k)}</td>
                     <td className="py-1.5 pr-2">
-                      <input
-                        type="number"
+                      <NumberInput
                         min={0}
                         inputMode="numeric"
                         aria-label={`Budget for ${catLabel(k)}`}
@@ -513,8 +513,7 @@ function Budget({ f, m, goal }: { f: F; m: string; goal: number }) {
         </div>
         <div className="mt-4 max-w-xs">
           <Field label="Revenue target for the month">
-            <input
-              type="number"
+            <NumberInput
               min={0}
               className={fieldClass}
               placeholder={String(goal || 20000000)}
@@ -810,10 +809,10 @@ function ProfitLoss({ f, books, w, onAsset }: { f: F; books: Books; w: W; onAsse
             }}
           >
             <Field label="Loan owed">
-              <input name="loanBalance" type="number" min={0} defaultValue={loan || ""} className={fieldClass} />
+              <NumberInput name="loanBalance" min={0} defaultValue={loan || ""} className={fieldClass} />
             </Field>
             <Field label={`Bank statement closing, ${monthName(end, true)}`}>
-              <input name="statement" type="number" step="0.01" defaultValue={typeof stmts[end] === "number" ? String(stmts[end]) : ""} className={fieldClass} />
+              <NumberInput name="statement" step="0.01" defaultValue={typeof stmts[end] === "number" ? String(stmts[end]) : ""} className={fieldClass} />
             </Field>
             <button type="submit" disabled={pending} className={cn(btn.base, btn.sm, "justify-self-start")}>
               Save figures
@@ -899,16 +898,16 @@ function Projections({ f, books, goal }: { f: F; books: Books; goal: number }) {
           }}
         >
           <Field label="Target margin (%)">
-            <input name="targetMargin" type="number" min={0} max={95} defaultValue={T.targetMargin ?? 30} className={fieldClass} />
+            <NumberInput name="targetMargin" min={0} max={95} defaultValue={T.targetMargin ?? 30} className={fieldClass} />
           </Field>
           <Field label="Cash to plan with" hint="Leave empty to use cash at bank">
-            <input name="cash" type="number" min={0} defaultValue={T.cash ?? ""} className={fieldClass} />
+            <NumberInput name="cash" min={0} defaultValue={T.cash ?? ""} className={fieldClass} />
           </Field>
           <Field label="Net profit target a month">
-            <input name="netProfit" type="number" min={0} defaultValue={books.settings.targets?.netProfit ?? 3000000} className={fieldClass} />
+            <NumberInput name="netProfit" min={0} defaultValue={books.settings.targets?.netProfit ?? 3000000} className={fieldClass} />
           </Field>
           <Field label="Exit target a month">
-            <input name="exit" type="number" min={0} defaultValue={books.settings.targets?.exit ?? 4000000} className={fieldClass} />
+            <NumberInput name="exit" min={0} defaultValue={books.settings.targets?.exit ?? 4000000} className={fieldClass} />
           </Field>
           <button type="submit" disabled={pending} className={cn(btn.base, btn.sm, "justify-self-start")}>
             Save assumptions
@@ -1043,7 +1042,7 @@ function TaxTab({ f, books }: { f: F; books: Books }) {
             <input name="dueOverride" type="date" defaultValue={T.dueOverride ?? ""} className={fieldClass} />
           </Field>
           <Field label="Reserve before incorporation (%)">
-            <input name="reserveRate" type="number" min={0} max={100} defaultValue={T.reserveRate ?? 20} className={fieldClass} />
+            <NumberInput name="reserveRate" min={0} max={100} defaultValue={T.reserveRate ?? 20} className={fieldClass} />
           </Field>
           <Field label="Professional services firm?">
             <select name="professional" defaultValue={T.professional === false ? "no" : "yes"} className={fieldClass}>
@@ -1102,7 +1101,7 @@ function ExpenseForm({ e, clients, onDone }: { e: Partial<Expense> & { life?: nu
         <input required autoFocus className={fieldClass} {...bind("description")} />
       </Field>
       <Field label="Amount" hint="A refund is a negative amount">
-        <input required type="number" step="0.01" className={fieldClass} {...bind("amount")} />
+        <NumberInput required step="0.01" className={fieldClass} {...bind("amount")} />
       </Field>
       <Field label="Currency">
         <select className={fieldClass} {...bind("currency")}>
@@ -1126,7 +1125,7 @@ function ExpenseForm({ e, clients, onDone }: { e: Partial<Expense> & { life?: nu
       </Field>
       {catGroup(d.cat) === "capex" && (
         <Field label="Useful life (months)" hint="It goes on the asset register and is written down over this time">
-          <input type="number" min={1} max={240} className={fieldClass} {...bind("life")} />
+          <NumberInput min={1} max={240} className={fieldClass} {...bind("life")} />
         </Field>
       )}
       <Field label="Date">
@@ -1204,7 +1203,7 @@ function IncomeForm({ x, clients, onDone }: { x: Partial<Income>; clients: { id:
         <input required autoFocus className={fieldClass} {...bind("description")} />
       </Field>
       <Field label="Amount">
-        <input required type="number" step="0.01" className={fieldClass} {...bind("amount")} />
+        <NumberInput required step="0.01" className={fieldClass} {...bind("amount")} />
       </Field>
       <Field label="Currency">
         <select className={fieldClass} {...bind("currency")}>
@@ -1275,10 +1274,10 @@ function AssetForm({ a, onDone }: { a: Partial<Asset>; onDone: () => void }) {
         <input required type="date" className={fieldClass} {...bind("date")} />
       </Field>
       <Field label="Cost in ₦">
-        <input required type="number" min={0} className={fieldClass} {...bind("cost")} />
+        <NumberInput required min={0} className={fieldClass} {...bind("cost")} />
       </Field>
       <Field label="Useful life (months)">
-        <input type="number" min={1} max={240} className={fieldClass} {...bind("life")} />
+        <NumberInput min={1} max={240} className={fieldClass} {...bind("life")} />
       </Field>
       <Field label="Notes" full>
         <input className={fieldClass} {...bind("notes")} />

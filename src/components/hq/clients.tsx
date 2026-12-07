@@ -25,6 +25,7 @@ import { addDays, compactNaira, relDay, sortTasks } from "@/lib/hq/work";
 import { cn } from "@/lib/utils";
 import { Avatar, Bar, Dialog, DueChip, EmptyNote, Pill, type Tone, useRun } from "./kit";
 import { TaskEditor, TaskRow, type WorkProps } from "./tasks";
+import { NumberInput } from "@/components/ui/number-input";
 
 export const healthTone = (h: string): Tone => (h === "risk" ? "bad" : h === "watch" ? "warn" : "ok");
 const TINTS = ["bg-pink-soft", "bg-aqua/70", "bg-peach/70", "bg-lime/40", "bg-[#eceef8]"];
@@ -211,7 +212,7 @@ export function ClientForm({ w, money: seesMoney, onDone, pre = {} }: { w: WorkP
       {seesMoney && (
         <>
           <Field label="Fee">
-            <input type="number" min={0} className={fieldClass} {...bind("fee")} />
+            <NumberInput min={0} className={fieldClass} {...bind("fee")} />
           </Field>
           <Field label="Currency">
             <select className={fieldClass} {...bind("currency")}>
@@ -236,7 +237,7 @@ export function ClientForm({ w, money: seesMoney, onDone, pre = {} }: { w: WorkP
       </Field>
       {d.payMode === "auto" && (
         <Field label="Day of the month they pay">
-          <input type="number" min={1} max={28} className={fieldClass} {...bind("payDay")} />
+          <NumberInput min={1} max={28} className={fieldClass} {...bind("payDay")} />
         </Field>
       )}
       <Field label="Start date">
@@ -446,7 +447,7 @@ function Overview({ client: c, w, money: seesMoney }: DetailProps) {
         {seesMoney && (
           <>
             <Field label="Fee">
-              <input type="number" min={0} className={fieldClass} {...bind("fee")} />
+              <NumberInput min={0} className={fieldClass} {...bind("fee")} />
             </Field>
             {sel("currency", "Currency", CURRENCIES.map((x) => [x, x]))}
           </>
@@ -461,7 +462,7 @@ function Overview({ client: c, w, money: seesMoney }: DetailProps) {
         ])}
         {d.payMode === "auto" && (
           <Field label="Day of the month they pay">
-            <input type="number" min={1} max={28} className={fieldClass} {...bind("payDay")} />
+            <NumberInput min={1} max={28} className={fieldClass} {...bind("payDay")} />
           </Field>
         )}
         <Field label="Started">

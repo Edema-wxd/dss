@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { ClientForm, Timeline } from "./clients";
 import { Avatar, Dialog, EmptyNote, Pill, useRun } from "./kit";
 import type { WorkProps } from "./tasks";
+import { NumberInput } from "@/components/ui/number-input";
 
 type Props = { contacts: Contact[]; w: WorkProps; money: boolean; talents: { id: string; name: string }[] };
 
@@ -325,7 +326,7 @@ function NewContact({ kind, w, money, onDone }: { kind: "sales" | "talent"; w: W
       </Field>
       {kind === "sales" && money && (
         <Field label="Est. monthly value (₦)">
-          <input type="number" min={0} className={fieldClass} {...bind("value")} />
+          <NumberInput min={0} className={fieldClass} {...bind("value")} />
         </Field>
       )}
       <Field label="Source">
@@ -537,7 +538,7 @@ function ContactPanel({ c, w, money, talents, onClose }: { c: Contact; w: WorkPr
         {c.kind === "sales" && money && (
           <>
             <Field label="Est. monthly value">
-              <input type="number" min={0} className={fieldClass} {...bind("value")} />
+              <NumberInput min={0} className={fieldClass} {...bind("value")} />
             </Field>
             <Field label="Currency">
               <select className={fieldClass} {...bind("currency")}>
