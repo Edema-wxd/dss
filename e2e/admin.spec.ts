@@ -854,9 +854,15 @@ test("messages: mention someone, react, reply, make a task, and Got it on an ann
   const box = page.getByRole("textbox", { name: "Write a message" });
   await box.fill("Morning team. @Bo");
   await page.getByRole("option", { name: /Bo Staff/ }).click();
+  // the mention is in, with the cursor after it, before typing on
+  await expect(box).toHaveValue("Morning team. @Bo Staff ");
   await box.pressSequentially("can you send the deck?");
+  await expect(box).toHaveValue("Morning team. @Bo Staff can you send the deck?");
+  await expect(page.getByRole("option")).toHaveCount(0);
   await box.press("Enter");
-  await expect(log.getByText("can you send the deck?")).toBeVisible();
+  // sent: the box empties at once, and the message shows when the server has it
+  await expect(box).toHaveValue("");
+  await expect(log.getByText("can you send the deck?")).toBeVisible({ timeout: 10_000 });
   await channels.getByRole("button", { name: /Announcements/ }).click();
   await expect(page.getByRole("heading", { name: "Announcements" })).toBeVisible();
   await page.getByRole("textbox", { name: "Write a message" }).fill("Office closed on Friday");
