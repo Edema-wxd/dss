@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Copy, Download, MessageCircle, Plus, Search } from "lucide-react";
+import { ChevronLeft, ChevronRight, Copy, Download, MessageCircle, Plus, Search } from "lucide-react";
 import { addContact, contactHistory, logTouch, moveContactKind, removeContact, saveContact } from "@/app/savvy-hq/(hq)/crm/actions";
 import { Button, Field, btn, fieldClass, useToast } from "@/components/desk/ui";
 import type { Contact, TimelineEntry } from "@/lib/hq/sales";
@@ -28,6 +28,7 @@ export function CrmView({ contacts, w, money, talents }: Props) {
   const [adding, setAdding] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
+  const [overStage, setOverStage] = useState<string | null>(null);
   const stages = stagesFor(kind);
   const nameOf = (id: number | null) => w.people.find((p) => p.id === id)?.name ?? "";
 
@@ -57,14 +58,30 @@ export function CrmView({ contacts, w, money, talents }: Props) {
   };
 
   const card = (c: Contact) => (
-    <article key={c.id} draggable onDragStart={() => setDragId(c.id)} onDragEnd={() => setDragId(null)} className="cursor-grab rounded-2xl border-2 border-ink/15 bg-white p-3 hover:border-ink">
-      <button type="button" onClick={() => setOpenId(c.id)} className="grid w-full gap-1 text-left">
+    <article
+      key={c.id}
+      draggable
+      onDragStart={() => setDragId(c.id)}
+      onDragEnd={() => {
+        setDragId(null);
+        setOverStage(null);
+      }}
+      className={cn(
+        "min-w-0 cursor-grab rounded-2xl border-2 border-ink/15 bg-white p-3 transition-[border-color,box-shadow,opacity] hover:border-ink hover:shadow-hard-sm active:cursor-grabbing",
+        dragId === c.id && "opacity-50",
+      )}
+    >
+      <button type="button" onClick={() => setOpenId(c.id)} className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)] gap-1 text-left">
         <b className="truncate">{c.company || c.name}</b>
         {c.company && <span className="truncate text-xs text-slate">{[c.name, c.role].filter(Boolean).join(", ")}</span>}
-        <span className="flex flex-wrap gap-1">
+        <span className="flex min-w-0 flex-wrap gap-1">
           {kind === "talent" ? (
             <>
-              {c.relType && <Pill>{c.relType}</Pill>}
+              {c.relType && (
+                <Pill className="max-w-full" title={c.relType}>
+                  <span className="min-w-0 truncate">{c.relType}</span>
+                </Pill>
+              )}
               {c.talentIds.map((t) => (
                 <Pill key={t} tone="sky">
                   {talents.find((x) => x.id === t)?.name.split(" ")[0] ?? "Talent"}
@@ -72,7 +89,11 @@ export function CrmView({ contacts, w, money, talents }: Props) {
               ))}
             </>
           ) : (
-            c.service && <Pill>{c.service}</Pill>
+            c.service && (
+              <Pill className="max-w-full" title={c.service}>
+                <span className="min-w-0 truncate">{c.service}</span>
+              </Pill>
+            )
           )}
         </span>
         <span className="flex items-center gap-2 text-xs">
@@ -153,7 +174,7 @@ export function CrmView({ contacts, w, money, talents }: Props) {
       </div>
 
       {view === "pipeline" ? (
-        <div className="flex gap-3 overflow-x-auto pb-2">
+        <Board>
           {stages.map(([k, l]) => {
             const items = list.filter((c) => c.stage === k).sort((a, b) => (a.nextDate || "9999").localeCompare(b.nextDate || "9999"));
             const total = items.reduce((s, c) => s + (c.currency === "NGN" ? (c.value ?? 0) : 0), 0);
@@ -161,23 +182,35 @@ export function CrmView({ contacts, w, money, talents }: Props) {
               <section
                 key={k}
                 aria-label={l}
-                onDragOver={(e) => e.preventDefault()}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  if (overStage !== k) setOverStage(k);
+                }}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOverStage((s) => (s === k ? null : s));
+                }}
                 onDrop={() => {
                   if (dragId) run(() => saveContact(dragId, { stage: k }));
                   setDragId(null);
+                  setOverStage(null);
                 }}
-                className="grid w-[240px] flex-none content-start gap-2 rounded-[20px] bg-paper/70 p-2.5"
+                className={cn(
+                  "grid w-[264px] flex-none snap-start grid-cols-[minmax(0,1fr)] content-start gap-2 rounded-[20px] bg-paper/70 p-2.5 transition-[background-color,box-shadow]",
+                  dragId && "ring-2 ring-ink/10",
+                  dragId && overStage === k && "bg-paper ring-ink/40",
+                )}
               >
-                <h2 className="flex items-center gap-2 px-1 text-sm font-bold">
-                  {l} <Pill>{items.length}</Pill>
-                  {money && total > 0 && <span className="ml-auto text-xs font-normal text-slate">{compactNaira(total)}</span>}
+                <h2 className="flex min-w-0 items-center gap-2 px-1 text-sm font-bold">
+                  <span className="truncate">{l}</span> <Pill>{items.length}</Pill>
+                  {money && total > 0 && <span className="ml-auto flex-none text-xs font-normal text-slate">{compactNaira(total)}</span>}
                 </h2>
                 {items.slice(0, 80).map(card)}
+                {!items.length && <p className="rounded-2xl border-2 border-dashed border-ink/15 px-3 py-4 text-center text-xs text-slate">{dragId ? "Drop it here" : "Drop contacts here"}</p>}
                 {items.length > 80 && <p className="px-1 text-xs text-slate">{items.length - 80} more. Use the list view or search.</p>}
               </section>
             );
           })}
-        </div>
+        </Board>
       ) : list.length ? (
         <div className="overflow-x-auto rounded-[20px] border-2 border-ink bg-white">
           <table className="w-full min-w-[860px] text-sm">
@@ -571,6 +604,47 @@ function ContactPanel({ c, w, money, talents, onClose }: { c: Contact; w: WorkPr
           {c.applicationId ? `, from Visibility Session application ${c.applicationId}` : ""}
         </p>
       </section>
+    </div>
+  );
+}
+
+/**
+ * The pipeline's columns, side by side. Scrolls sideways with gentle snapping to each column,
+ * arrows that step a column at a time, and a fade at whichever edge has more columns beyond it.
+ */
+function Board({ children }: { children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [edge, setEdge] = useState({ left: false, right: false });
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const update = () => setEdge({ left: el.scrollLeft > 4, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 4 });
+    update();
+    el.addEventListener("scroll", update, { passive: true });
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => {
+      el.removeEventListener("scroll", update);
+      ro.disconnect();
+    };
+  }, []);
+  const step = (dir: 1 | -1) => ref.current?.scrollBy({ left: dir * 276, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  const arrow = "grid size-9 place-items-center rounded-full border-2 border-ink bg-white shadow-hard-sm transition-opacity hover:bg-paper disabled:pointer-events-none disabled:opacity-0";
+  return (
+    <div className="relative">
+      <div className="mb-2 flex justify-end gap-1.5">
+        <button type="button" aria-label="Earlier stages" disabled={!edge.left} onClick={() => step(-1)} className={arrow}>
+          <ChevronLeft className="size-4" aria-hidden />
+        </button>
+        <button type="button" aria-label="Later stages" disabled={!edge.right} onClick={() => step(1)} className={arrow}>
+          <ChevronRight className="size-4" aria-hidden />
+        </button>
+      </div>
+      <div ref={ref} className="flex snap-x snap-proximity scroll-px-1 gap-3 overflow-x-auto overscroll-x-contain px-1 pb-3 [scrollbar-width:thin]">
+        {children}
+      </div>
+      <span aria-hidden className={cn("pointer-events-none absolute bottom-3 left-0 top-11 w-10 bg-gradient-to-r from-cream to-transparent transition-opacity", edge.left ? "opacity-100" : "opacity-0")} />
+      <span aria-hidden className={cn("pointer-events-none absolute bottom-3 right-0 top-11 w-10 bg-gradient-to-l from-cream to-transparent transition-opacity", edge.right ? "opacity-100" : "opacity-0")} />
     </div>
   );
 }
