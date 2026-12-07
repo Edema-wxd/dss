@@ -19,6 +19,7 @@ import type { KpiWithState, Proposal } from "@/lib/hq/data";
 import { KPI_PERIODS, KPI_SOURCES, KPI_UNITS, formatKpi, personScore } from "@/lib/hq/work";
 import { cn } from "@/lib/utils";
 import { Bar, Dialog, EmptyNote, Pill, type Tone, useRun } from "./kit";
+import { NumberInput } from "@/components/ui/number-input";
 
 export type KpiPerson = { id: number; name: string; roleLabel: string; kpiSelf: boolean; template: string | null };
 type Props = {
@@ -67,7 +68,7 @@ function KpiFields({ d, set, allowRevenue, extra }: { d: KpiDraft; set: (k: keyo
         <input required autoFocus value={d.title} onChange={(e) => set("title", e.target.value)} placeholder="e.g. Brand pitches sent" className={fieldClass} />
       </Field>
       <Field label="Target">
-        <input required type="number" min={0} step="any" value={d.target} onChange={(e) => set("target", e.target.value)} className={fieldClass} />
+        <NumberInput required min={0} step="any" value={d.target} onChange={(e) => set("target", e.target.value)} className={fieldClass} />
       </Field>
       {sel("unit", "Unit", KPI_UNITS)}
       {sel("period", "Period", KPI_PERIODS)}
@@ -152,7 +153,7 @@ function KpiDialogForm({
                   </select>
                 </Field>
                 <Field label="Weight in their score">
-                  <input type="number" min={1} max={10} value={d.weight} onChange={(e) => set("weight", e.target.value)} className={fieldClass} />
+                  <NumberInput min={1} max={10} value={d.weight} onChange={(e) => set("weight", e.target.value)} className={fieldClass} />
                 </Field>
               </>
             )}
@@ -199,7 +200,7 @@ function UpdateNumbers({ open, onClose, kpis }: { open: boolean; onClose: () => 
         <p className="text-sm text-slate">Your number so far this period. Leave a box empty to keep it as it is.</p>
         {kpis.map((k) => (
           <Field key={k.id} label={`${k.title} (${label(KPI_PERIODS, k.period).toLowerCase()}, target ${formatKpi(k.unit, k.target)})`}>
-            <input type="number" step="any" placeholder={k.actual === null ? "" : String(k.actual)} value={values[k.id] ?? ""} onChange={(e) => setValues((v) => ({ ...v, [k.id]: e.target.value }))} className={fieldClass} />
+            <NumberInput step="any" placeholder={k.actual === null ? "" : String(k.actual)} value={values[k.id] ?? ""} onChange={(e) => setValues((v) => ({ ...v, [k.id]: e.target.value }))} className={fieldClass} />
           </Field>
         ))}
         <button type="submit" disabled={pending} className={cn(btn.base, btn.primary, "justify-self-start")}>

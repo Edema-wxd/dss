@@ -33,6 +33,7 @@ import { cn } from "@/lib/utils";
 import { Timeline, healthTone } from "./clients";
 import { Avatar, Bar, Dialog, DueChip, EmptyNote, Pill, useRun } from "./kit";
 import type { WorkProps } from "./tasks";
+import { NumberInput } from "@/components/ui/number-input";
 
 type Common = { w: WorkProps; money: boolean; fin?: boolean; talents: Talent[]; deals: Deal[]; contacts: Contact[] };
 type TalentBank = { bank: string; name: string; number: string };
@@ -222,7 +223,7 @@ function NewTalent({ w, onDone }: { w: WorkProps; money: boolean; onDone: () => 
         </select>
       </Field>
       <Field label="Commission %">
-        <input type="number" min={0} max={100} className={fieldClass} {...bind("commission")} />
+        <NumberInput min={0} max={100} className={fieldClass} {...bind("commission")} />
       </Field>
       <Field label="How brands pay">
         <select className={fieldClass} {...bind("payFlow")}>
@@ -331,10 +332,10 @@ function NewDeal({ talents, contacts, w, money, pre, onDone }: Common & { pre: P
       {money && (
         <>
           <Field label="Proposed fee">
-            <input type="number" min={0} className={fieldClass} {...bind("proposed")} />
+            <NumberInput min={0} className={fieldClass} {...bind("proposed")} />
           </Field>
           <Field label="Agreed fee" hint="Leave empty until it's agreed">
-            <input type="number" min={0} className={fieldClass} {...bind("fee")} />
+            <NumberInput min={0} className={fieldClass} {...bind("fee")} />
           </Field>
           <Field label="Currency">
             <select className={fieldClass} {...bind("currency")}>
@@ -344,7 +345,7 @@ function NewDeal({ talents, contacts, w, money, pre, onDone }: Common & { pre: P
             </select>
           </Field>
           <Field label="DSS commission %">
-            <input type="number" min={0} max={100} className={fieldClass} {...bind("commissionPct")} />
+            <NumberInput min={0} max={100} className={fieldClass} {...bind("commissionPct")} />
           </Field>
         </>
       )}
@@ -505,17 +506,17 @@ function DealPanel({ d, talents, contacts, w, money, fin, onClose }: Common & { 
         {money && (
           <>
             <Field label="Proposed fee">
-              <input type="number" min={0} className={fieldClass} {...bind("proposed")} />
+              <NumberInput min={0} className={fieldClass} {...bind("proposed")} />
             </Field>
             <Field label="Agreed fee">
-              <input type="number" min={0} className={fieldClass} {...bind("fee")} />
+              <NumberInput min={0} className={fieldClass} {...bind("fee")} />
             </Field>
             <Field label="Received so far">
-              <input type="number" min={0} className={fieldClass} {...bind("received")} />
+              <NumberInput min={0} className={fieldClass} {...bind("received")} />
             </Field>
             {sel("currency", "Currency", CURRENCIES.map((c) => [c, c]))}
             <Field label="DSS commission %">
-              <input type="number" min={0} max={100} className={fieldClass} {...bind("commissionPct")} />
+              <NumberInput min={0} max={100} className={fieldClass} {...bind("commissionPct")} />
             </Field>
           </>
         )}
@@ -931,17 +932,17 @@ function ProfileTab({ t }: { t: Talent }) {
           }}
         >
           <Field label="Women %">
-            <input type="number" min={0} max={100} value={aud.female} onChange={(e) => setAud((x) => ({ ...x, female: e.target.value }))} className={fieldClass} />
+            <NumberInput min={0} max={100} value={aud.female} onChange={(e) => setAud((x) => ({ ...x, female: e.target.value }))} className={fieldClass} />
           </Field>
           <Field label="Men %">
-            <input type="number" min={0} max={100} value={aud.male} onChange={(e) => setAud((x) => ({ ...x, male: e.target.value }))} className={fieldClass} />
+            <NumberInput min={0} max={100} value={aud.male} onChange={(e) => setAud((x) => ({ ...x, male: e.target.value }))} className={fieldClass} />
           </Field>
           {AGE_BANDS.map(([k, l]) => (
             <div key={k} className="grid gap-1 sm:col-span-2 sm:grid-cols-[110px_80px_1fr] sm:items-center">
               <label htmlFor={`age-${k}`} className="text-sm">
                 {l}
               </label>
-              <input id={`age-${k}`} type="number" min={0} max={100} value={aud[k]} onChange={(e) => setAud((x) => ({ ...x, [k]: e.target.value }))} className={fieldClass} />
+              <NumberInput id={`age-${k}`} min={0} max={100} value={aud[k]} onChange={(e) => setAud((x) => ({ ...x, [k]: e.target.value }))} className={fieldClass} />
               <Bar pct={Number(aud[k]) || 0} tone="ink" label={`${l} share`} />
             </div>
           ))}
@@ -1000,13 +1001,13 @@ function ProfileTab({ t }: { t: Talent }) {
               <input value={social.handle} placeholder="@handle" onChange={(e) => setSocial((x) => ({ ...x!, handle: e.target.value }))} className={fieldClass} />
             </Field>
             <Field label="Followers">
-              <input required type="number" min={0} value={social.followers} onChange={(e) => setSocial((x) => ({ ...x!, followers: e.target.value }))} className={fieldClass} />
+              <NumberInput required min={0} value={social.followers} onChange={(e) => setSocial((x) => ({ ...x!, followers: e.target.value }))} className={fieldClass} />
             </Field>
             <Field label="Engagement rate %">
-              <input type="number" min={0} max={100} step="any" value={social.er} onChange={(e) => setSocial((x) => ({ ...x!, er: e.target.value }))} className={fieldClass} />
+              <NumberInput min={0} max={100} step="any" value={social.er} onChange={(e) => setSocial((x) => ({ ...x!, er: e.target.value }))} className={fieldClass} />
             </Field>
             <Field label="Average views per post">
-              <input type="number" min={0} value={social.avgViews} onChange={(e) => setSocial((x) => ({ ...x!, avgViews: e.target.value }))} className={fieldClass} />
+              <NumberInput min={0} value={social.avgViews} onChange={(e) => setSocial((x) => ({ ...x!, avgViews: e.target.value }))} className={fieldClass} />
             </Field>
             <Field label="Profile link">
               <input type="url" value={social.url} onChange={(e) => setSocial((x) => ({ ...x!, url: e.target.value }))} className={fieldClass} />
@@ -1093,7 +1094,7 @@ function RatesTab({ t, onCopy }: { t: Talent; onCopy: () => void }) {
               </select>
             </Field>
             <Field label="Price">
-              <input required type="number" min={0} value={rate.price} onChange={(e) => setRate((x) => ({ ...x!, price: e.target.value }))} className={fieldClass} />
+              <NumberInput required min={0} value={rate.price} onChange={(e) => setRate((x) => ({ ...x!, price: e.target.value }))} className={fieldClass} />
             </Field>
             <Field label="Currency">
               <select value={rate.currency} onChange={(e) => setRate((x) => ({ ...x!, currency: e.target.value }))} className={fieldClass}>
@@ -1159,7 +1160,7 @@ function TermsTab({ t, w, money, fin, bank }: { t: Talent; w: WorkProps; money: 
         </Field>
         {money && (
           <Field label="Commission %">
-            <input type="number" min={0} max={100} className={fieldClass} {...bind("commission")} />
+            <NumberInput min={0} max={100} className={fieldClass} {...bind("commission")} />
           </Field>
         )}
         <Field label="How brands pay">

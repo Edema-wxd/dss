@@ -34,6 +34,7 @@ import { addDays, longDate } from "@/lib/hq/work";
 import { cn } from "@/lib/utils";
 import { InvoicePaper } from "./invoice-paper";
 import { Dialog, EmptyNote, Pill, useRun } from "./kit";
+import { NumberInput } from "@/components/ui/number-input";
 
 type Party = { id: string; name: string };
 export type BillSource = {
@@ -340,7 +341,7 @@ function PaymentForm({ inv, today, onDone }: { inv: Invoice; today: string; onDo
   return (
     <form className="grid gap-3 sm:grid-cols-2" onSubmit={(e) => (e.preventDefault(), run(() => recordPaymentAction(inv.id, d)).then((ok) => ok && onDone()))}>
       <Field label={`Amount received (${inv.currency})`}>
-        <input required autoFocus type="number" step="0.01" min={0} className={fieldClass} {...bind("amt")} />
+        <NumberInput required autoFocus step="0.01" min={0} className={fieldClass} {...bind("amt")} />
       </Field>
       <Field label="Date received">
         <input required type="date" className={fieldClass} {...bind("date")} />
@@ -353,7 +354,7 @@ function PaymentForm({ inv, today, onDone }: { inv: Invoice; today: string; onDo
         </select>
       </Field>
       <Field label={`Withholding tax deducted (${inv.currency})`} hint="If the client paid less because they deducted WHT. Keep their credit note: it reduces DSS's company tax.">
-        <input type="number" step="0.01" min={0} className={fieldClass} {...bind("wht")} />
+        <NumberInput step="0.01" min={0} className={fieldClass} {...bind("wht")} />
       </Field>
       <Field label="Reference or note" full>
         <input className={fieldClass} {...bind("note")} />
@@ -511,7 +512,7 @@ function Editor({ inv, p, onDone, onPay }: { inv: Invoice; p: InvoicesProps; onD
         {i.kind === "talent" && (
           <>
             <Field label="DSS commission % (internal)">
-              <input type="number" min={0} max={100} className={fieldClass} value={i.commissionPct ?? ""} onChange={(e) => set("commissionPct", e.target.value === "" ? null : Number(e.target.value))} />
+              <NumberInput min={0} max={100} className={fieldClass} value={i.commissionPct ?? ""} onChange={(e) => set("commissionPct", e.target.value === "" ? null : Number(e.target.value))} />
             </Field>
             <Field label="Line printed above items (optional)" full>
               <input className={fieldClass} value={i.talentLine} placeholder="e.g. Talent: Toby Forge · Campaign: Summer launch · Usage: 3 months organic" onChange={(e) => set("talentLine", e.target.value)} />
@@ -538,9 +539,9 @@ function Editor({ inv, p, onDone, onPay }: { inv: Invoice; p: InvoicesProps; onD
                   </button>
                 </div>
                 <div className="grid grid-cols-3 gap-1.5">
-                  <input aria-label={`Line ${n + 1} quantity`} type="number" step="any" min={0} placeholder="Qty" className={fieldClass} value={it.q || ""} onChange={(e) => item(n, "q", e.target.value)} />
-                  <input aria-label={`Line ${n + 1} price`} type="number" step="0.01" min={0} placeholder="Price" className={fieldClass} value={it.p || ""} onChange={(e) => item(n, "p", e.target.value)} />
-                  <input aria-label={`Line ${n + 1} percent off`} type="number" min={0} max={100} placeholder="% off" className={fieldClass} value={it.off || ""} onChange={(e) => item(n, "off", e.target.value)} />
+                  <NumberInput aria-label={`Line ${n + 1} quantity`} step="any" min={0} placeholder="Qty" className={fieldClass} value={it.q || ""} onChange={(e) => item(n, "q", e.target.value)} />
+                  <NumberInput aria-label={`Line ${n + 1} price`} step="0.01" min={0} placeholder="Price" className={fieldClass} value={it.p || ""} onChange={(e) => item(n, "p", e.target.value)} />
+                  <NumberInput aria-label={`Line ${n + 1} percent off`} min={0} max={100} placeholder="% off" className={fieldClass} value={it.off || ""} onChange={(e) => item(n, "off", e.target.value)} />
                 </div>
                 {off > 0 && (
                   <span className="text-xs text-slate">
@@ -568,7 +569,7 @@ function Editor({ inv, p, onDone, onPay }: { inv: Invoice; p: InvoicesProps; onD
               <option value="pct">Percentage off</option>
               <option value="amt">Amount off ({i.currency})</option>
             </select>
-            <input aria-label="Discount amount" type="number" min={0} className={fieldClass} value={i.discValue ?? ""} onChange={(e) => set("discValue", e.target.value === "" ? null : Number(e.target.value))} />
+            <NumberInput aria-label="Discount amount" min={0} className={fieldClass} value={i.discValue ?? ""} onChange={(e) => set("discValue", e.target.value === "" ? null : Number(e.target.value))} />
           </div>
         </Field>
         <Field label="Reason for the discount">
@@ -579,7 +580,7 @@ function Editor({ inv, p, onDone, onPay }: { inv: Invoice; p: InvoicesProps; onD
             <input type="checkbox" className="size-4 accent-ink" checked={i.vat} onChange={(e) => set("vat", e.target.checked)} /> Add VAT
           </label>
           <label className="inline-flex items-center gap-1.5">
-            <input type="number" min={0} max={50} step="0.5" aria-label="VAT rate" className={cn(fieldClass, "w-20 py-1")} value={i.vatRate ?? 7.5} onChange={(e) => set("vatRate", Number(e.target.value))} />%
+            <NumberInput min={0} max={50} step="0.5" aria-label="VAT rate" className={cn(fieldClass, "w-20 py-1")} value={i.vatRate ?? 7.5} onChange={(e) => set("vatRate", Number(e.target.value))} />%
           </label>
           <label className="inline-flex items-center gap-2">
             <input type="checkbox" className="size-4 accent-ink" checked={i.wht} onChange={(e) => set("wht", e.target.checked)} /> Withholding tax note

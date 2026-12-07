@@ -10,6 +10,7 @@ import { compactNaira } from "@/lib/hq/work";
 import { cn } from "@/lib/utils";
 import { Bar, Dialog, EmptyNote, Pill, useRun } from "./kit";
 import type { WorkProps } from "./tasks";
+import { NumberInput } from "@/components/ui/number-input";
 
 type Named = { id: string; name: string };
 type Props = { contracts: Contract[]; clients: (Named & { status: string; service: string })[]; talents: Named[]; w: WorkProps; money: boolean };
@@ -192,12 +193,12 @@ function ContractForm({ c, clients, talents, w, money, onDone }: { c: Partial<Co
       </Field>
       {sel("renewal", "Renewal", CT_RENEW)}
       <Field label="Notice period (days)">
-        <input type="number" min={0} max={365} className={fieldClass} {...bind("noticeDays")} />
+        <NumberInput min={0} max={365} className={fieldClass} {...bind("noticeDays")} />
       </Field>
       {money && (
         <>
           <Field label="Value">
-            <input type="number" min={0} className={fieldClass} {...bind("value")} />
+            <NumberInput min={0} className={fieldClass} {...bind("value")} />
           </Field>
           {sel("period", "Value is", [
             ["month", "Per month"],
@@ -240,7 +241,7 @@ function RenewForm({ c, money, onDone }: { c: Contract; money: boolean; onDone: 
       </Field>
       {money && (
         <Field label="New value">
-          <input type="number" min={0} value={value} onChange={(e) => setValue(e.target.value)} className={fieldClass} />
+          <NumberInput min={0} value={value} onChange={(e) => setValue(e.target.value)} className={fieldClass} />
         </Field>
       )}
       <Field label="Signed renewal (Drive link)">

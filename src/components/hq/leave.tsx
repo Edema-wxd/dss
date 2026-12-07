@@ -44,6 +44,7 @@ import {
 import { addDays, addMonths } from "@/lib/hq/work";
 import { cn } from "@/lib/utils";
 import { Avatar, CardHead, Dialog, EmptyNote, Pill, type Tone, useRun } from "./kit";
+import { NumberInput } from "@/components/ui/number-input";
 
 type Props = {
   me: { id: number; name: string; owner: boolean };
@@ -363,8 +364,7 @@ export function LeaveView({ me, today, people, items, myTasks, taskTitles }: Pro
                     )}
                   </span>
                   {me.owner && (
-                    <input
-                      type="number"
+                    <NumberInput
                       min={0}
                       defaultValue={p.leaveDays ?? ""}
                       placeholder="Days"

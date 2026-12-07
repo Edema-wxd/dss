@@ -20,6 +20,7 @@ import { clientStats, isSlot, monthStats } from "@/lib/desk/logic";
 import { addApplication, removeApplication, saveApplication } from "@/app/savvy-hq/actions";
 import { useDesk } from "./desk";
 import { Button, Field, RouteTag, ago, copyText, fieldClass, useToast } from "./ui";
+import { NumberInput } from "@/components/ui/number-input";
 
 export type DrawerTarget = { kind: "edit"; id: string } | { kind: "new" };
 
@@ -209,7 +210,7 @@ export function AppDrawer({ target, onClose }: { target: DrawerTarget; onClose: 
                 <input className={fieldClass} placeholder="e.g. Proposed the 90-day Visibility Sprint" value={form.outcome} onChange={set("outcome")} />
               </Field>
               <Field label="Deal value per month (₦)">
-                <input inputMode="numeric" className={fieldClass} value={digits(form.dealValue)} onChange={set("dealValue")} />
+                <NumberInput min={0} className={fieldClass} value={digits(form.dealValue)} onChange={set("dealValue")} />
               </Field>
               <Field label="Follow-up date">
                 <input type="date" className={fieldClass} value={form.followUp} onChange={set("followUp")} />

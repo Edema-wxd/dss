@@ -49,6 +49,7 @@ import {
 import { cn } from "@/lib/utils";
 import { Avatar, CardHead, Dialog, EmptyNote, Pill, type Tone, useRun } from "./kit";
 import { SubTabs } from "./subtabs";
+import { NumberInput } from "@/components/ui/number-input";
 
 const D = (d: string) => new Date(`${d}T12:00:00Z`);
 const fmt = (d: string, year = false) =>
@@ -520,7 +521,7 @@ function ProgressDialog({ c, goal, now, onClose }: { c: Cycle; goal: Goal | null
           }}
         >
           <Field label={`${goal.title}: where are you now?`}>
-            <input name="current" type="number" step="any" required defaultValue={now} className={fieldClass} autoFocus />
+            <NumberInput name="current" step="any" required defaultValue={now} className={fieldClass} autoFocus />
           </Field>
           <div className="flex justify-end gap-2">
             <Button tone="ghost" onClick={onClose}>
@@ -772,7 +773,7 @@ function Setup({ d, c }: { d: PlanData; c: Cycle }) {
             <input name="start" type="date" required defaultValue={c.start} className={fieldClass} />
           </Field>
           <Field label="Winning week score (%)">
-            <input name="target" type="number" min={50} max={100} required defaultValue={c.target} className={fieldClass} />
+            <NumberInput name="target" min={50} max={100} required defaultValue={c.target} className={fieldClass} />
           </Field>
           <Field label="Status">
             <select name="status" defaultValue={c.status} className={fieldClass}>
@@ -898,10 +899,10 @@ function GoalDialog({ d, c, goal, onClose }: { d: PlanData; c: Cycle; goal: Part
             </select>
           </Field>
           <Field label="Where you're starting">
-            <input name="base" type="number" step="any" required defaultValue={g.base ?? ""} className={fieldClass} />
+            <NumberInput name="base" step="any" required defaultValue={g.base ?? ""} className={fieldClass} />
           </Field>
           <Field label="Target by week 12">
-            <input name="target" type="number" step="any" required defaultValue={g.target ?? ""} className={fieldClass} />
+            <NumberInput name="target" step="any" required defaultValue={g.target ?? ""} className={fieldClass} />
           </Field>
           <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
             {g.id && (

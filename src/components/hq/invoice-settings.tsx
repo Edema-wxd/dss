@@ -7,6 +7,7 @@ import { Button, Field, Panel, btn, fieldClass } from "@/components/desk/ui";
 import { type Bank, type InvoiceSettings, INV_DEFAULTS } from "@/lib/hq/invoice-model";
 import { cn } from "@/lib/utils";
 import { Dialog, Pill, useRun } from "./kit";
+import { NumberInput } from "@/components/ui/number-input";
 
 // Settings > Invoice details: what prints on every invoice. Invoices access only.
 
@@ -116,10 +117,10 @@ export function InvoiceDetails({ s }: { s: InvoiceSettings }) {
             </select>
           </Field>
           <Field label="Payment terms (days)">
-            <input type="number" min={0} max={120} className={fieldClass} {...bind("terms")} />
+            <NumberInput min={0} max={120} className={fieldClass} {...bind("terms")} />
           </Field>
           <Field label="VAT rate (%)">
-            <input type="number" min={0} max={50} step="0.5" className={fieldClass} {...bind("vatRate")} />
+            <NumberInput min={0} max={50} step="0.5" className={fieldClass} {...bind("vatRate")} />
           </Field>
           <Field label="Add VAT by default">
             <select className={fieldClass} {...bind("vatDefault")}>
