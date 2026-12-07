@@ -1,6 +1,7 @@
 import { type Page, expect, test } from "@playwright/test";
 import { E2E_CRON_SECRET, E2E_DATABASE_URL, E2E_LINK_SECRET } from "../playwright.config";
 import { connect, disconnect } from "../src/lib/driver";
+import { BUILT, MODULES, ROLES, areaHref, navFor } from "../src/lib/hq/access";
 import { signAction } from "../src/lib/hq/tokens";
 
 // One story, in order, on an empty database: the first owner signs up, adds two people with
@@ -946,4 +947,93 @@ test("messages: the bell offers notifications, and the service worker shows a pu
   await expect
     .poll(() => page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map((n) => `${n.title}: ${n.body}`)))
     .toEqual(["Bo in Wins: We signed the new client"]);
+});
+
+/* ── Roles: all 13, and money ─────────────────────────────────────────── */
+
+// one made-up account per role, signing in with the owner's password
+const roleEmail = (r: string) => `role-${r.toLowerCase().replace(/[^a-z]+/g, "-").replace(/-$/, "")}@example.test`;
+
+// sub-pages and files that belong to an area, which must be refused along with it
+const SUB_PAGES: Partial<Record<string, string[]>> = {
+  team: ["/savvy-hq/team/leave"],
+  marketing: ["/savvy-hq/marketing/ads", "/savvy-hq/marketing/publicity"],
+  today: ["/savvy-hq/today/end"],
+};
+
+test("every role sees exactly its areas, and is turned back from the rest even by address", async ({ page, context }) => {
+  test.setTimeout(300_000);
+  const sql = connect(E2E_DATABASE_URL);
+  for (const r of ROLES)
+    await sql.query(
+      `insert into desk_users (name, email, role, roles, password_hash) select $1, $2, $3, $4, password_hash from desk_users where email = $5
+       on conflict (email) do update set roles = excluded.roles, active = true`,
+      [`${r} Test`, roleEmail(r), r === "Owner" ? "admin" : "team", [r], OWNER.email],
+    );
+  await disconnect();
+
+  for (const r of ROLES) {
+    await context.clearCookies();
+    await signedIn(page, { email: roleEmail(r), password: OWNER.password });
+    await expect(page, r).toHaveURL(/\/savvy-hq\/today$/);
+    const mine = navFor([r]).map((m) => m.key);
+    // the sidebar lists exactly the areas this role opens, nothing more
+    const hrefs = await sidebar(page).locator("nav a").evaluateAll((as) => as.map((a) => a.getAttribute("href")));
+    expect(hrefs.sort(), r).toEqual(mine.map(areaHref).sort());
+    // everything else sends them back to Today, typed straight into the address bar
+    for (const m of MODULES.filter((x) => BUILT.includes(x.key) && !mine.includes(x.key))) {
+      for (const path of [areaHref(m.key), ...(SUB_PAGES[m.key] ?? [])]) {
+        await page.goto(path);
+        await expect(page, `${r} at ${path}`).toHaveURL(/\/savvy-hq\/today$/);
+      }
+    }
+    // and the files: the timesheet needs Attendance, the backup an owner
+    expect((await page.request.get("/savvy-hq/time/sheet")).status(), `${r} timesheet`).toBe(mine.includes("time") ? 200 : 403);
+    expect((await page.request.get("/savvy-hq/settings/backup")).status(), `${r} backup`).toBe(r === "Owner" ? 200 : 403);
+  }
+});
+
+test("roles that don't see money get no amounts in their pages, not even hidden ones", async ({ page, context }) => {
+  test.setTimeout(120_000);
+  // made-up records with amounts nothing else uses, so finding one in a page means it leaked
+  const AMOUNTS = ["7654321", "8765432", "9876543", "9876501", "9876502", "41.75", "23.25", "6543210", "5432109", "4321098"];
+  const sql = connect(E2E_DATABASE_URL);
+  const [va] = await sql.query(`select id::int from desk_users where email = $1`, [roleEmail("Assistant (VA)")]);
+  await sql.query(`insert into hq_clients (id, name, status, fee, currency) values ('money-test-client', 'Money Test Client', 'active', 7654321, 'NGN') on conflict (id) do nothing`);
+  await sql.query(
+    `insert into hq_contacts (id, name, kind, stage, value, currency, owner_id, next_date, next_action)
+     values ('money-test-contact', 'Money Test Lead', 'sales', 'proposal', 8765432, 'NGN', $1, (now() at time zone 'Africa/Lagos')::date, 'Call back') on conflict (id) do nothing`,
+    [va.id],
+  );
+  await sql.query(`insert into hq_talents (id, name, status, commission) values ('money-test-talent', 'Money Test Talent', 'active', 41.75) on conflict (id) do nothing`);
+  await sql.query(
+    `insert into hq_deals (id, brand, talent_id, stage, fee, proposed, received, commission_pct, currency, owner_id)
+     values ('money-test-deal', 'Money Test Brand', 'money-test-talent', 'negotiating', 9876543, 9876501, 9876502, 23.25, 'NGN', $1) on conflict (id) do nothing`,
+    [va.id],
+  );
+  await sql.query(
+    `insert into hq_mkt_ads (id, name, platform, status, currency, budget, spend, revenue) values ('money-test-ad', 'Money Test Ad', 'instagram', 'live', 'NGN', 6543210, 5432109, 4321098) on conflict (id) do nothing`,
+  );
+  await disconnect();
+
+  const PAGES = ["/savvy-hq/today", "/savvy-hq/clients", "/savvy-hq/clients/money-test-client", "/savvy-hq/crm", "/savvy-hq/talent", "/savvy-hq/talent/money-test-talent", "/savvy-hq/marketing", "/savvy-hq/marketing/ads"];
+  const area = (path: string) => path.split("/")[2] as (typeof MODULES)[number]["key"];
+  const leaks = async (path: string) => {
+    const body = await (await page.request.get(path)).text();
+    return AMOUNTS.filter((a) => body.includes(a));
+  };
+
+  // the control: an owner's pages do carry the amounts
+  await context.clearCookies();
+  await signedIn(page, OWNER);
+  expect(await leaks("/savvy-hq/clients/money-test-client")).toContain("7654321");
+  expect(await leaks("/savvy-hq/talent/money-test-talent")).toEqual(expect.arrayContaining(["9876543", "41.75"]));
+  expect(await leaks("/savvy-hq/marketing/ads")).toContain("5432109");
+
+  for (const r of ["Assistant (VA)", "Marketing", "Strategist", "Project Manager"] as const) {
+    await context.clearCookies();
+    await signedIn(page, { email: roleEmail(r), password: OWNER.password });
+    const mine = navFor([r]).map((m) => m.key);
+    for (const path of PAGES.filter((p) => mine.includes(area(p)))) expect(await leaks(path), `${r} at ${path}`).toEqual([]);
+  }
 });

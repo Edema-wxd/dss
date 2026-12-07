@@ -68,6 +68,32 @@ describe("role access", () => {
     expect(groups).toEqual(NAV_GROUPS.map((g) => g.key));
   });
 
+  it("gives every role exactly HQ v24's areas, plus Visibility Sessions (all but Contractors) and Activity (owners)", () => {
+    // HQ v24's ROLES table (c-core.js), as agreed for the rebuild
+    const HQ_V24: Record<string, string[]> = {
+      Owner: ["today", "overview", "tasks", "clients", "crm", "talent", "marketing", "finance", "invoices", "kpis", "reports", "team", "contracts", "procedures", "settings", "chat", "plan", "time"],
+      Admin: ["today", "overview", "tasks", "clients", "crm", "talent", "marketing", "invoices", "kpis", "reports", "team", "contracts", "procedures", "settings", "chat", "plan", "time"],
+      Finance: ["today", "overview", "tasks", "finance", "invoices", "kpis", "reports", "team", "contracts", "procedures", "settings", "chat", "plan", "time"],
+      "Operations (EA)": ["today", "overview", "tasks", "clients", "crm", "talent", "invoices", "kpis", "team", "contracts", "procedures", "settings", "chat", "plan", "time"],
+      Marketing: ["today", "tasks", "marketing", "crm", "clients", "kpis", "team", "procedures", "settings", "chat", "plan", "time"],
+      Operations: ["today", "overview", "tasks", "clients", "crm", "talent", "contracts", "kpis", "team", "procedures", "settings", "chat", "plan", "time"],
+      "Project Manager": ["today", "overview", "tasks", "clients", "kpis", "team", "procedures", "settings", "chat", "plan", "time"],
+      Sales: ["today", "tasks", "crm", "clients", "marketing", "kpis", "team", "procedures", "settings", "chat", "plan", "time"],
+      Strategist: ["today", "tasks", "clients", "crm", "marketing", "kpis", "team", "procedures", "settings", "chat", "plan", "time"],
+      "Talent Manager": ["today", "tasks", "talent", "crm", "clients", "marketing", "kpis", "team", "contracts", "procedures", "settings", "chat", "plan", "time"],
+      "Assistant (VA)": ["today", "tasks", "crm", "talent", "clients", "marketing", "kpis", "team", "procedures", "settings", "chat", "plan", "time"],
+      Contributor: ["today", "tasks", "kpis", "team", "procedures", "settings", "chat", "plan", "time"],
+      Contractor: ["today", "tasks", "kpis", "procedures", "settings", "chat", "plan"],
+    };
+    expect(Object.keys(HQ_V24).sort()).toEqual([...ROLES].sort());
+    for (const r of ROLES) {
+      const want = [...HQ_V24[r], ...(r === "Contractor" ? [] : ["sessions"]), ...(r === "Owner" ? ["activity"] : [])].sort();
+      expect([...modulesFor([r])].sort(), r).toEqual(want);
+      // the sidebar lists exactly those, nothing more
+      expect(navFor([r]).map((m) => m.key).sort(), r).toEqual(want);
+    }
+  });
+
   it("has a module entry for every area any role can open", () => {
     const keys = new Set(MODULES.map((m) => m.key));
     for (const r of ROLES) for (const m of modulesFor([r])) expect(keys.has(m)).toBe(true);

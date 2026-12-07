@@ -5,9 +5,10 @@ import { NotConfiguredError } from "@/lib/desk/db";
 import { requireModule } from "@/lib/desk/auth";
 import { getStandups, kpiStates, listClients, listContacts, listKpis, listPeople, listTasks } from "@/lib/hq/data";
 import { loadWork } from "@/lib/hq/load";
+import { contactNoMoney } from "@/lib/hq/money-filter";
 import { addDays, lagosHour } from "@/lib/hq/work";
 
-import { BUILT, MODULES, canUse, isOwner, modulesFor, withBorrowed } from "@/lib/hq/access";
+import { BUILT, MODULES, canUse, isOwner, modulesFor, seesMoney, withBorrowed } from "@/lib/hq/access";
 import { listLeave, listTeamPatterns } from "@/lib/hq/leave";
 import { coveringFor, dayMode, isShift, lvLabel, onLeave, readyForOwner, reliefState, usualMode } from "@/lib/hq/leave-model";
 import { listCycles, listTactics } from "@/lib/hq/plan";
@@ -158,7 +159,9 @@ async function Today() {
       standup: standups.get(user.id) ?? null,
       calls: contacts
         .filter((c) => c.ownerId === user.id && c.nextDate && c.nextDate <= w.today && !["won", "lost", "nofit"].includes(c.stage))
-        .sort((a, b) => a.nextDate.localeCompare(b.nextDate)),
+        .sort((a, b) => a.nextDate.localeCompare(b.nextDate))
+        // deal values stay on the server for roles that don't see money
+        .map((c) => (seesMoney(user.roles) ? c : contactNoMoney(c))),
       clients: clients.filter(
         (c) => c.leadId === user.id && LIVE.includes(c.status) && ((c.nextDate && c.nextDate <= addDays(w.today, 3)) || c.health === "risk"),
       ),

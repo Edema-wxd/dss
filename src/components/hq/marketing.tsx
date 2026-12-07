@@ -41,11 +41,16 @@ import {
   rangeWindow,
   shiftMonth,
 } from "@/lib/hq/marketing-model";
+import { type AdRatios, adRatios } from "@/lib/hq/money-filter";
 import { label } from "@/lib/hq/sales-model";
 import { addDays, compactNaira, relDay } from "@/lib/hq/work";
 import { cn } from "@/lib/utils";
 import { Bar, Dialog, EmptyNote, Pill, useRun } from "./kit";
 import type { WorkProps } from "./tasks";
+
+/** An ad, possibly without its amounts (for someone who doesn't see money), with its ratios. */
+type AdRow = Ad & Partial<AdRatios>;
+const ratiosOf = (a: AdRow): AdRatios => (a.spend !== null ? adRatios(a) : { roas: a.roas ?? null, budgetUsed: a.budgetUsed ?? null });
 
 const compact = (n: number | null | undefined) => (n === null || n === undefined ? "-" : n >= 1e6 ? `${Math.round(n / 1e5) / 10}M` : n >= 1e4 ? `${Math.round(n / 1e3)}k` : n.toLocaleString("en-GB"));
 const pct = (n: number) => `${Math.round(n * 10) / 10}%`;
@@ -77,7 +82,7 @@ function MonthPicker({ month, setMonth, today }: { month: string; setMonth: (m: 
 /* ── Overview ────────────────────────────────────────────────────────── */
 
 export type Lead = { source: string; createdAt: string; won: boolean };
-type OverviewProps = { accounts: Account[]; stats: MonthStatRow[]; daily: DailyStat[]; posts: Post[]; ads: Ad[]; leads: Lead[]; today: string; addAccountHref: string };
+type OverviewProps = { accounts: Account[]; stats: MonthStatRow[]; daily: DailyStat[]; posts: Post[]; ads: AdRow[]; leads: Lead[]; today: string; addAccountHref: string };
 
 export function MarketingOverview(p: OverviewProps) {
   const [range, setRange] = useState<RangeKey>("month");
@@ -113,7 +118,10 @@ export function MarketingOverview(p: OverviewProps) {
   if (!p.posts.some((x) => x.status !== "published" && x.date >= p.today && x.date <= addDays(p.today, 7))) alerts.push(["Nothing planned for the next 7 days", "Add posts to the content planner."]);
   const stale = p.posts.filter((x) => x.status === "scheduled" && x.date && x.date < p.today).length;
   if (stale) alerts.push([`${stale} planned post${stale === 1 ? "" : "s"} not marked published`, "Publish, reschedule or mark them done."]);
-  for (const ad of p.ads.filter((a) => a.status === "live" && a.budget && (a.spend ?? 0) > a.budget)) alerts.push([`${ad.name} is over budget`, `${Math.round(((ad.spend ?? 0) / (ad.budget || 1)) * 100)}% of budget spent`]);
+  for (const ad of p.ads) {
+    const used = ratiosOf(ad).budgetUsed;
+    if (ad.status === "live" && used !== null && used > 100) alerts.push([`${ad.name} is over budget`, `${used}% of budget spent`]);
+  }
 
   if (!p.accounts.length)
     return (
@@ -794,17 +802,19 @@ function PostForm({ p, pillars, w, onDone }: { p: Partial<Post>; pillars: string
 
 /* ── Ads ─────────────────────────────────────────────────────────────── */
 
-export function AdsView({ ads, clients, money, fin }: { ads: Ad[]; clients: { id: string; name: string }[]; money: boolean; fin: boolean }) {
+export function AdsView({ ads, clients, money, fin, roasAll }: { ads: AdRow[]; clients: { id: string; name: string }[]; money: boolean; fin: boolean; roasAll?: number | null }) {
   const [editing, setEditing] = useState<Partial<Ad> | null>(null);
   const ngn = ads.filter((a) => a.status !== "planned" && a.currency === "NGN");
   const t = ngn.reduce((s, a) => ({ spend: s.spend + (a.spend ?? 0), leads: s.leads + (a.leads ?? 0), clicks: s.clicks + (a.clicks ?? 0), imp: s.imp + (a.impressions ?? 0), rev: s.rev + (a.revenue ?? 0) }), { spend: 0, leads: 0, clicks: 0, imp: 0, rev: 0 });
+  // the amounts aren't here for someone who doesn't see money: the server sends the ratio instead
+  const roasTotal = money ? (t.spend ? Math.round((t.rev / t.spend) * 10) / 10 : null) : (roasAll ?? null);
   return (
     <>
       <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Stat l="Ad spend" v={money ? compactNaira(t.spend) : "-"} s={`${ads.filter((a) => a.status === "live").length} live campaign${ads.filter((a) => a.status === "live").length === 1 ? "" : "s"}`} />
         <Stat l="Leads from ads" v={t.leads} s={t.leads && money ? `${compactNaira(t.spend / t.leads)} per lead` : "no leads logged yet"} />
         <Stat l="Click-through rate" v={t.imp ? pct((t.clicks / t.imp) * 100) : "-"} s={t.clicks && money ? `${compactNaira(t.spend / t.clicks)} per click` : undefined} />
-        <Stat l="Return on ad spend" v={t.spend ? `${Math.round((t.rev / t.spend) * 10) / 10}x` : "-"} s={t.rev && money ? `${compactNaira(t.rev)} revenue tracked` : "add revenue won from ads"} />
+        <Stat l="Return on ad spend" v={roasTotal !== null ? `${roasTotal}x` : "-"} s={t.rev && money ? `${compactNaira(t.rev)} revenue tracked` : "add revenue won from ads"} />
       </div>
       <div className="mb-3 flex justify-end">
         <button type="button" onClick={() => setEditing({ status: "planned", platform: "instagram", objective: "Leads", currency: "NGN" })} className={cn(btn.base, btn.primary)}>
@@ -844,7 +854,7 @@ export function AdsView({ ads, clients, money, fin }: { ads: Ad[]; clients: { id
                   <td className="px-3 py-2 tabular-nums">{money && a.clicks ? ((a.spend ?? 0) / a.clicks).toFixed(0) : "-"}</td>
                   <td className="px-3 py-2 tabular-nums">{a.leads ?? "-"}</td>
                   <td className="px-3 py-2 tabular-nums">{money && a.leads ? ((a.spend ?? 0) / a.leads).toFixed(0) : "-"}</td>
-                  <td className="px-3 py-2 tabular-nums">{a.spend ? `${Math.round(((a.revenue ?? 0) / a.spend) * 10) / 10}x` : "-"}</td>
+                  <td className="px-3 py-2 tabular-nums">{ratiosOf(a).roas !== null ? `${ratiosOf(a).roas}x` : "-"}</td>
                 </tr>
               ))}
             </tbody>
@@ -855,13 +865,13 @@ export function AdsView({ ads, clients, money, fin }: { ads: Ad[]; clients: { id
       )}
       <p className="mt-3 text-xs text-slate">{fin ? "New spend you enter here can be logged in Finance under Paid ads, so it shows in the budget and profit and loss." : "Finance logs this spend under Paid ads."}</p>
       <Dialog open={editing !== null} onClose={() => setEditing(null)} title={editing?.id ? "Update campaign" : "New ad campaign"} wide>
-        {editing && <AdForm a={editing} clients={clients} fin={fin} onDone={() => setEditing(null)} />}
+        {editing && <AdForm a={editing} clients={clients} fin={fin} money={money} onDone={() => setEditing(null)} />}
       </Dialog>
     </>
   );
 }
 
-function AdForm({ a, clients, fin, onDone }: { a: Partial<Ad>; clients: { id: string; name: string }[]; fin: boolean; onDone: () => void }) {
+function AdForm({ a, clients, fin, money, onDone }: { a: Partial<Ad>; clients: { id: string; name: string }[]; fin: boolean; money: boolean; onDone: () => void }) {
   const [logFin, setLogFin] = useState(!a.clientId);
   const { run, pending } = useRun();
   const s = (v: unknown) => (v === null || v === undefined ? "" : String(v));
@@ -884,9 +894,11 @@ function AdForm({ a, clients, fin, onDone }: { a: Partial<Ad>; clients: { id: st
     notes: s(a.notes),
   });
   const bind = (k: keyof typeof d) => ({ value: d[k], onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => setD((x) => ({ ...x, [k]: e.target.value })) });
+  // amounts come blank for someone who doesn't see money: leaving one blank keeps it
+  const hidden = (k: keyof typeof d) => !money && Boolean(a.id) && (k === "budget" || k === "spend" || k === "revenue");
   const numField = (k: keyof typeof d, l: string) => (
     <Field label={l}>
-      <input type="number" min={0} className={fieldClass} {...bind(k)} />
+      <input type="number" min={0} className={fieldClass} placeholder={hidden(k) ? "Hidden. Leave blank to keep it" : undefined} {...bind(k)} />
     </Field>
   );
   return (

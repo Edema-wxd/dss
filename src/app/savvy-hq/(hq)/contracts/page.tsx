@@ -5,6 +5,7 @@ import { PageHeader } from "@/components/hq/shell";
 import { NotConfiguredError, db } from "@/lib/desk/db";
 import { requireModule } from "@/lib/desk/auth";
 import { seesMoney } from "@/lib/hq/access";
+import { contractNoMoney } from "@/lib/hq/money-filter";
 import { loadWork } from "@/lib/hq/load";
 import { listClientsFull, listContracts } from "@/lib/hq/sales";
 
@@ -29,7 +30,8 @@ async function Contracts() {
       listClientsFull(),
       (await db()).query(`select id, name from hq_talents order by name`) as Promise<{ id: string; name: string }[]>,
     ]);
-    props = { w, contracts, clients: clients.map((c) => ({ id: c.id, name: c.name, status: c.status, service: c.service })), talents, money: seesMoney(user.roles) };
+    const money = seesMoney(user.roles);
+    props = { w, contracts: money ? contracts : contracts.map(contractNoMoney), clients: clients.map((c) => ({ id: c.id, name: c.name, status: c.status, service: c.service })), talents, money };
   } catch (e) {
     if (e instanceof NotConfiguredError) return <DeskSetupNotice />;
     throw e;

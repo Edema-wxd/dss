@@ -7,6 +7,7 @@ import { PageHeader } from "@/components/hq/shell";
 import { NotConfiguredError } from "@/lib/desk/db";
 import { requireModule } from "@/lib/desk/auth";
 import { canUse, isOwner, seesMoney } from "@/lib/hq/access";
+import { clientNoMoney, contractNoMoney } from "@/lib/hq/money-filter";
 import { listTasks } from "@/lib/hq/data";
 import { loadWork } from "@/lib/hq/load";
 import { getClient, listContracts, timeline } from "@/lib/hq/sales";
@@ -51,13 +52,15 @@ async function OneClient({ params }: { params: Promise<{ id: string }> }) {
           .map((i) => ({ id: i.id, no: i.no, issueDate: i.issueDate, currency: i.currency, total: invCalc(i).total, balance: invCalc(i).balance, status: invStatus(i, books.today) })),
       };
     }
+    const money = seesMoney(user.roles);
     props = {
-      client,
+      // the fee and contract value stay on the server for roles that don't see money
+      client: money ? client : clientNoMoney(client),
       w,
       tasks: tasks.filter((t) => t.clientId === client.id),
       timeline: entries,
-      contract,
-      money: seesMoney(user.roles),
+      contract: money || !contract ? contract : contractNoMoney(contract),
+      money,
       owner: isOwner(user.roles),
       canContracts,
       clientMoney,

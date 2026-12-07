@@ -3,6 +3,7 @@ import { DeskSetupNotice } from "@/components/desk/setup-notice";
 import { AdsView } from "@/components/hq/marketing";
 import { canUse, seesMoney } from "@/lib/hq/access";
 import { listAds } from "@/lib/hq/marketing";
+import { adNoMoney, totalRoas } from "@/lib/hq/money-filter";
 import { listClientsFull } from "@/lib/hq/sales";
 import { NotConfiguredError } from "@/lib/desk/db";
 import { requireMarketingDashboard } from "@/lib/hq/marketing-guard";
@@ -24,7 +25,15 @@ async function Tab() {
   try {
     user = await requireMarketingDashboard();
     const [ads, clients] = await Promise.all([listAds(), listClientsFull()]);
-    props = { ads, clients: clients.filter((c) => c.status !== "ended").map((c) => ({ id: c.id, name: c.name })), money: seesMoney(user.roles), fin: canUse(user.roles, "finance") };
+    const money = seesMoney(user.roles);
+    props = {
+      // budget, spend and revenue stay on the server for roles that don't see money; ratios go instead
+      ads: money ? ads : ads.map(adNoMoney),
+      roasAll: money ? null : totalRoas(ads.filter((a) => a.status !== "planned" && a.currency === "NGN")),
+      clients: clients.filter((c) => c.status !== "ended").map((c) => ({ id: c.id, name: c.name })),
+      money,
+      fin: canUse(user.roles, "finance"),
+    };
   } catch (e) {
     if (e instanceof NotConfiguredError) return <DeskSetupNotice />;
     throw e;
