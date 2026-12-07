@@ -350,3 +350,75 @@ export const recordsSheetOn = () => Boolean(recordsSheetId() && process.env.GOOG
 /** Syncs now, if it's set up. */
 export const syncRecordsSheetNow = () => syncRecordsSheet(sheetIO(recordsSheetId()));
 export const recordsSheetUrl = () => (recordsSheetId() ? `https://docs.google.com/spreadsheets/d/${recordsSheetId()}/edit` : "");
+
+/* ── Bringing in a copy of the sheet ─────────────────────────────────── */
+
+const TABLES: Partial<Record<TabName, string>> = {
+  Tasks: "hq_tasks",
+  Clients: "hq_clients",
+  CRM: "hq_contacts",
+  Talent: "hq_talents",
+  "Brand tracker": "hq_deals",
+  "Media list": "hq_media",
+  Pitches: "hq_pitches",
+};
+
+/**
+ * Seeds HQ from a downloaded copy of the Records sheet, on top of what HQ already holds (usually
+ * just imported from the HQ export). Rows the copy has that HQ doesn't are added under their HQ
+ * ids. With `edits`, every other difference also counts as a sheet edit and goes in by the sync's
+ * usual rules (money read-only, HQ's own save functions, logged in Activity); leave it off when HQ
+ * came from an export of the same data, since the old HQ wrote some cells differently (stage
+ * wording, blanks where Savvy HQ keeps a default) and those would read as edits. Nothing is written
+ * to Google, and the sync's memory is cleared afterwards, so the first real sync starts fresh.
+ */
+export async function adoptSheetCopy(copy: Record<string, Cell[][]>, opts: { edits?: boolean } = {}): Promise<SyncReport & { added: number }> {
+  const sql = await db();
+  const by = (await ownerId()) ?? 0;
+  let hq = await loadHq();
+  let added = 0;
+  const problems: string[] = [];
+
+  // rows HQ has never seen, kept under the id the sheet gives them
+  for (const tab of TAB_NAMES) {
+    const table = TABLES[tab];
+    if (!table) continue;
+    const cols = TABS[tab].cols.length;
+    for (const raw of (copy[tab] ?? []).slice(1)) {
+      const row = Array.from({ length: cols }, (_, i) => raw[i] ?? "");
+      const id = String(row[0] ?? "").trim();
+      if (!id || hq.records[tab].has(id)) continue;
+      const { patch, errors } = buildPatch(tab, filledCells(row), hq.lookups, null);
+      const missing = missingForNew(tab, patch);
+      if (missing || errors.length) {
+        problems.push(`${tab} ${id}: not added: ${missing ? `it needs ${missing}` : errors.join("; ")}`);
+        continue;
+      }
+      const nid = await applyToHq(tab, null, patch, null, by);
+      await sql.query(`update ${table} set id = $1 where id = $2`, [id, nid]);
+      await store.audit({ actor: SYSTEM.name, actorEmail: "", action: "sheet.create", target: `${tab}: ${id}`, summary: `Added from a copy of the Records sheet: ${tab}, "${String(patch.title ?? patch.name ?? patch.brand ?? "").slice(0, 80)}"`, changes: null });
+      added++;
+    }
+  }
+
+  const none: SyncReport = { ok: true, updated: 0, created: 0, conflicts: 0, putBack: 0, problems: [], rows: {}, firstTime: [] };
+  if (!opts.edits) return { ...none, added, problems };
+
+  // HQ as it stands is the baseline, so every difference in the copy reads as a sheet edit
+  hq = await loadHq();
+  await sql.query(`delete from hq_sheet_rows`);
+  for (const tab of TAB_NAMES) {
+    const headers = ((copy[tab] ?? [])[0] ?? []).map((h) => String(h ?? "").trim());
+    const rows = [[HEADERS, headers] as const, ...hq.rows[tab].map((r) => [String(r[0]), r] as const)];
+    for (let i = 0; i < rows.length; i += 500)
+      await sql.query(`insert into hq_sheet_rows (tab, row_id, cells) select $1, x.id, x.cells from jsonb_to_recordset($2::jsonb) as x(id text, cells jsonb) on conflict do nothing`, [
+        tab,
+        JSON.stringify(rows.slice(i, i + 500).map(([id, cells]) => ({ id, cells }))),
+      ]);
+  }
+  const quiet: SheetIO = { read: async () => structuredClone(copy), clear: async () => ({}), write: async () => ({}) };
+  const report = await syncRecordsSheet(quiet);
+  await sql.query(`delete from hq_sheet_rows`);
+  await sql.query(`delete from hq_settings where key = 'sheet_sync'`);
+  return { ...report, added, problems: [...problems, ...report.problems] };
+}

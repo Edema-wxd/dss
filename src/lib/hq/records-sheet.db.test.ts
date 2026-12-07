@@ -134,6 +134,27 @@ describe.skipIf(!usable)("the Records sheet, both ways", () => {
     expect((await sync.syncRecordsSheet(io)).firstTime).toEqual(["Media list"]);
   });
 
+  it("brings in a copy of the sheet: missing rows always, other differences only when asked", async () => {
+    const copy = structuredClone(book);
+    // the earlier test's leftover CRM edit, put back so only this test's changes differ
+    copy.CRM.find((x) => x[1] === "Kemi Test")![2] = "";
+    copy.Tasks.push(["sheet-only-1", "Call the venue", "Bo Staff", "2026-12-15", "To do", "normal"]);
+    const edited = copy.Tasks.find((x) => x[0] === taskId)!;
+    edited[7] = "A note from the copy";
+
+    const r = await sync.adoptSheetCopy(copy);
+    expect(r).toMatchObject({ ok: true, added: 1, updated: 0 });
+    const one = async (q: string, p: unknown[]) => (await sql.query(q, p))[0];
+    expect(await one(`select title, assignee_id::int as who from hq_tasks where id = 'sheet-only-1'`, [])).toEqual({ title: "Call the venue", who: bo });
+    expect((await one(`select notes from hq_tasks where id = $1`, [taskId])).notes).not.toBe("A note from the copy");
+
+    const r2 = await sync.adoptSheetCopy(copy, { edits: true });
+    expect(r2).toMatchObject({ ok: true, added: 0, updated: 1 });
+    expect((await one(`select notes from hq_tasks where id = $1`, [taskId])).notes).toBe("A note from the copy");
+    // the sync's memory is cleared, so the next real sync starts fresh
+    expect(await one(`select count(*)::int as n from hq_sheet_rows`, [])).toEqual({ n: 0 });
+  });
+
   it("never runs twice at once", async () => {
     await sql.query(`insert into hq_settings (key, value) values ('sheet_sync_lock', jsonb_build_object('until', now() + interval '5 minutes'))`);
     const r = await sync.syncRecordsSheet(io);
