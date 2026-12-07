@@ -333,10 +333,13 @@ function RetainerCard({ f, books, m, canInvoices }: { f: F; books: Books; m: str
       {rows.length ? (
         <ul className="grid gap-2">
           {rows.map((r) => (
-            <li key={r.clientId} className="grid gap-1 border-b border-ink/10 pb-2 last:border-0">
-              <span className="flex items-baseline gap-2 text-sm">
-                <b className={cn("min-w-0 flex-1 truncate font-semibold", r.skip && "text-slate line-through")}>{r.name}</b>
-                <span className="tabular-nums">{money(r.fee, r.currency)}</span>
+            <li key={r.clientId} className="grid min-w-0 gap-1 border-b border-ink/10 pb-2 last:border-0">
+              {/* min-w-0 down the chain lets a long name shorten with "…" instead of pushing the fee out of the card */}
+              <span className="flex min-w-0 items-baseline gap-2 text-sm">
+                <b className={cn("min-w-0 flex-1 truncate font-semibold", r.skip && "text-slate line-through")} title={r.name}>
+                  {r.name}
+                </b>
+                <span className="shrink-0 tabular-nums">{money(r.fee, r.currency)}</span>
               </span>
               <span className="flex flex-wrap items-center gap-1.5">
                 <Pill tone={r.tone}>{r.status}</Pill>
