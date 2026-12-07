@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type LeaveItem, DEFAULT_PATTERN, autoApproved, coveringFor, dayMode, fmtDays, leaveTaken, patternOf, readyForOwner, reliefState, workdays } from "./leave-model";
+import { type LeaveItem, DEFAULT_PATTERN, autoApproved, coveringFor, dayMode, fmtDays, leaveFor, leaveTaken, patternOf, readyForOwner, reliefState, workdays } from "./leave-model";
 
 // Made-up people: 1 is away, 2 covers, 3 works Mondays as half days.
 const item = (o: Partial<LeaveItem>): LeaveItem => ({
@@ -61,5 +61,23 @@ describe("the approval chain", () => {
     expect(coveringFor([l], 2, "2026-12-11")).toHaveLength(1);
     expect(coveringFor([l], 2, "2026-12-12")).toHaveLength(0);
     expect(coveringFor([item({})], 2, "2026-12-08")).toHaveLength(0);
+  });
+});
+
+describe("what each viewer sees of a request", () => {
+  const full = item({ note: "Dentist", reliefNote: "Fine", doneText: "Shipped", todoText: "Call back", handover: ["t1"], reply: "Enjoy", status: "approved" });
+  it("keeps it whole for the requester, the relief officer and owners", () => {
+    expect(leaveFor(full, { id: 1, owner: false })).toEqual(full);
+    expect(leaveFor(full, { id: 2, owner: false })).toEqual(full);
+    expect(leaveFor(full, { id: 9, owner: true })).toEqual(full);
+  });
+  it("leaves only who's off, when and who's covering for everyone else", () => {
+    const seen = leaveFor(full, { id: 3, owner: false });
+    expect(seen).toMatchObject({ userId: 1, type: "leave", start: full.start, end: full.end, reliefId: 2, status: "approved" });
+    expect(seen).toMatchObject({ note: "", reliefNote: "", doneText: "", todoText: "", handover: [], reply: "" });
+  });
+  it("keeps public holidays named", () => {
+    const h = item({ userId: null, reliefId: null, type: "holiday", note: "Independence Day" });
+    expect(leaveFor(h, { id: 3, owner: false }).note).toBe("Independence Day");
   });
 });

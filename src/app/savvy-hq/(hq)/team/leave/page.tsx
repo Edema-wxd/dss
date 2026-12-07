@@ -9,6 +9,7 @@ import { requireModule } from "@/lib/desk/auth";
 import { isOwner } from "@/lib/hq/access";
 import { listTasks } from "@/lib/hq/data";
 import { listLeave, listTeamPatterns } from "@/lib/hq/leave";
+import { leaveFor } from "@/lib/hq/leave-model";
 import { lagosToday } from "@/lib/hq/work";
 
 export default function LeavePage() {
@@ -28,11 +29,14 @@ async function Leave() {
   try {
     await connection();
     const user = await requireModule("team");
-    const [people, items, tasks] = await Promise.all([listTeamPatterns(), listLeave(), listTasks()]);
+    const [people, all, tasks] = await Promise.all([listTeamPatterns(), listLeave(), listTasks()]);
+    const me = { id: user.id, name: user.name, owner: isOwner(user.roles) };
+    // full detail only on leave you're part of (yours, yours to cover, or all of it for owners); the rest is who's off and when
+    const items = all.map((l) => leaveFor(l, me));
     const open = tasks.filter((t) => t.status !== "done");
     const wanted = new Set(items.flatMap((l) => l.handover));
     props = {
-      me: { id: user.id, name: user.name, owner: isOwner(user.roles) },
+      me,
       today: lagosToday(),
       people: people.filter((p) => !p.roles.includes("Contractor") || p.id === user.id),
       items,
