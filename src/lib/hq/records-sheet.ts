@@ -216,6 +216,21 @@ export async function syncRecordsSheet(io: SheetIO): Promise<SyncReport> {
         continue;
       }
       if (!known) {
+        // A first sync rewrites the tab, so make sure the sheet is this HQ's: rows it already holds
+        // should mostly be records this HQ has. If not (another HQ's data, or the wrong sheet), leave
+        // the tab alone rather than overwrite it.
+        const ids = all
+          .slice(1)
+          .map((r) => String(r[0] ?? "").trim())
+          .filter(Boolean);
+        const mine = ids.filter((id) => hq.records[tab].has(id)).length;
+        if (ids.length >= 3 && mine / ids.length < 0.5) {
+          skipped.add(tab);
+          report.problems.push(
+            `${tab}: the sheet already holds ${ids.length} rows and only ${mine} are records this HQ knows, so it was left alone. Check HQ_RECORDS_SHEET_ID points at this HQ's sheet, or clear the tab's rows (keep the header) to start fresh.`,
+          );
+          continue;
+        }
         report.firstTime.push(tab);
         continue;
       }

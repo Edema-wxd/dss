@@ -118,6 +118,22 @@ describe.skipIf(!usable)("the Records sheet, both ways", () => {
     expect(log.map((l) => l.summary).join(" ")).not.toMatch(/500000|75000/);
   });
 
+  it("won't overwrite a sheet that holds another HQ's data on its first sync", async () => {
+    // a fresh start for the Media list tab, with rows this HQ has never seen
+    await sql.query(`delete from hq_sheet_rows where tab = 'Media list'`);
+    const header = book["Media list"][0];
+    book["Media list"] = [header, ["other-1", "Radio One Test"], ["other-2", "TV Two Test"], ["other-3", "Blog Three Test"]];
+    const r = await sync.syncRecordsSheet(io);
+    expect(r.ok).toBe(true);
+    expect(r.problems.join("\n")).toMatch(/Media list: the sheet already holds 3 rows and only 0 are records this HQ knows/);
+    expect(book["Media list"].map((x) => x[0])).toEqual([header[0], "other-1", "other-2", "other-3"]);
+    // the other tabs synced as usual
+    expect(r.rows.Tasks).toBeGreaterThan(0);
+    // cleared down to its header, it starts fresh
+    book["Media list"] = [header];
+    expect((await sync.syncRecordsSheet(io)).firstTime).toEqual(["Media list"]);
+  });
+
   it("never runs twice at once", async () => {
     await sql.query(`insert into hq_settings (key, value) values ('sheet_sync_lock', jsonb_build_object('until', now() + interval '5 minutes'))`);
     const r = await sync.syncRecordsSheet(io);
