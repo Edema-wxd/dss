@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowUp, CornerUpLeft, FileText, ListTodo, MoreHorizontal, Paperclip, Pencil, Pin, Plus, Search, Settings2, SmilePlus, Trash2, X } from "lucide-react";
 import {
@@ -762,6 +762,16 @@ function Composer({ ch, me, members, look, filesOn, msgs, reply, edit, draft, on
   const [busy, setBusy] = useState(false);
   const ta = useRef<HTMLTextAreaElement>(null);
   const fileIn = useRef<HTMLInputElement>(null);
+  // where the cursor goes once a picked mention is in the box: set as soon as the text renders,
+  // before the next key press, so typing straight on never lands in the middle of the name
+  const caretAt = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const t = ta.current;
+    if (caretAt.current === null || !t) return;
+    t.focus();
+    t.setSelectionRange(caretAt.current, caretAt.current);
+    caretAt.current = null;
+  }, [text]);
 
   useEffect(() => {
     if (edit) ta.current?.focus();
@@ -794,13 +804,10 @@ function Composer({ ch, me, members, look, filesOn, msgs, reply, edit, draft, on
     const pos = t?.selectionStart ?? text.length;
     const before = text.slice(0, pos).replace(/@([\w ]{0,20})$/, `@${who === "everyone" ? "everyone" : who.name} `);
     const next = before + text.slice(pos);
+    caretAt.current = before.length;
     setText(next);
     onDraft(next);
     setAc(null);
-    requestAnimationFrame(() => {
-      t?.focus();
-      t?.setSelectionRange(before.length, before.length);
-    });
   };
 
   async function upload(list: FileList | File[]) {
