@@ -45,6 +45,7 @@ import { type AdRatios, adRatios } from "@/lib/hq/money-filter";
 import { label } from "@/lib/hq/sales-model";
 import { addDays, compactNaira, relDay } from "@/lib/hq/work";
 import { cn } from "@/lib/utils";
+import { TrendChart } from "./charts";
 import { Bar, Dialog, EmptyNote, Pill, useRun } from "./kit";
 import type { WorkProps } from "./tasks";
 
@@ -106,7 +107,7 @@ export function MarketingOverview(p: OverviewProps) {
     }, { reach: 0, engagements: 0 });
     return { ...b, ...t };
   });
-  const maxReach = Math.max(1, ...chart.map((c) => c.reach));
+  const sofar = chart.filter((c) => c.from <= p.today);
   const published = p.posts.filter((x) => x.status === "published" && inW(x.date) && x.reach);
   const best = [...published].sort((a, b) => (b.engagements ?? 0) / (b.reach || 1) - (a.engagements ?? 0) / (a.reach || 1)).slice(0, 5);
   const upcoming = p.posts.filter((x) => x.status !== "published" && x.date >= p.today).slice(0, 5);
@@ -158,14 +159,13 @@ export function MarketingOverview(p: OverviewProps) {
       <div className="mb-4 grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <Panel>
           <h2 className="mb-3 text-lg font-bold">Reach and engagement</h2>
-          <div className="flex h-44 items-end gap-1" role="img" aria-label={`Reach by ${chart.length > 14 ? "period" : "day"}`}>
-            {chart.map((c) => (
-              <div key={c.from} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1" title={`${c.label}: ${c.reach} reach, ${c.engagements} engagements`}>
-                <span className="w-full rounded-t bg-sky" style={{ height: `${(c.reach / maxReach) * 100}%` }} />
-                <span className="truncate text-[10px] text-slate">{c.label}</span>
-              </div>
-            ))}
-          </div>
+          {/* a line stops at today: weeks or days still to come aren't zero, they haven't happened */}
+          <TrendChart
+            name="Reach"
+            points={sofar.map((c) => ({ label: c.label, value: c.reach }))}
+            format={compact}
+            extra={(i) => [{ name: "Engagements", value: compact(sofar[i].engagements) }]}
+          />
           <p className="mt-2 text-xs text-slate">
             {p.posts.filter((x) => x.status === "published" && inW(x.date)).length} posts published and {crmLeads.length} marketing leads added to the CRM in this period.
           </p>

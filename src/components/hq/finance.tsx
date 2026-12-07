@@ -52,7 +52,8 @@ import {
   sumPL,
 } from "@/lib/hq/finance-model";
 import { cell, money } from "@/lib/hq/money";
-import { addDays } from "@/lib/hq/work";
+import { addDays, compactNaira } from "@/lib/hq/work";
+import { CHART, ColumnChart, Sparkline } from "./charts";
 import { cn } from "@/lib/utils";
 import { Bar, CardHead, Dialog, EmptyNote, Pill, useRun } from "./kit";
 
@@ -66,8 +67,8 @@ const TABS = [
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
-const BLUE = "#5568AF";
-const ORANGE = "#F37826";
+const BLUE = CHART.blue;
+const ORANGE = CHART.orange;
 
 export type FinanceProps = { books: Books; clients: { id: string; name: string }[]; goal: number; canInvoices: boolean };
 type Editing = { kind: "expense"; e: Partial<Expense> & { life?: number | null } } | { kind: "income"; x: Partial<Income> } | { kind: "asset"; a: Partial<Asset> } | null;
@@ -89,71 +90,8 @@ function Stat({ l, v, s, delta, spark, invert }: { l: string; v: React.ReactNode
         )}
       </span>
       {s && <span className="text-sm text-slate">{s}</span>}
-      {spark && spark.length > 1 && <Spark values={spark} />}
+      {spark && spark.length > 1 && <Sparkline values={spark} />}
     </div>
-  );
-}
-
-function Spark({ values }: { values: number[] }) {
-  const max = Math.max(...values);
-  const min = Math.min(0, ...values);
-  const span = max - min || 1;
-  const pts = values.map((v, i) => `${(i / (values.length - 1)) * 100},${30 - ((v - min) / span) * 28}`).join(" ");
-  return (
-    <svg viewBox="0 0 100 32" preserveAspectRatio="none" className="mt-1 h-8 w-full" aria-hidden>
-      <polyline points={pts} fill="none" stroke="currentColor" strokeWidth="2" vectorEffect="non-scaling-stroke" className="text-pink" />
-    </svg>
-  );
-}
-
-/** Grouped columns with an optional line, for money over time. */
-function Columns({ labels, series, line, title }: { labels: string[]; series: { name: string; color: string; values: number[] }[]; line?: { name: string; values: number[] }; title: string }) {
-  const all = [...series.flatMap((s) => s.values), ...(line?.values ?? []), 0];
-  const max = Math.max(...all);
-  const min = Math.min(...all);
-  const span = max - min || 1;
-  const H = 160;
-  const y = (v: number) => H - ((v - min) / span) * H;
-  const W = 100 / labels.length;
-  const bw = (W * 0.7) / series.length;
-  return (
-    <figure className="grid gap-2">
-      <svg viewBox={`0 0 100 ${H + 18}`} preserveAspectRatio="none" className="h-52 w-full" role="img" aria-label={title}>
-        <line x1="0" x2="100" y1={y(0)} y2={y(0)} stroke="currentColor" strokeOpacity="0.2" vectorEffect="non-scaling-stroke" />
-        {labels.map((l, i) =>
-          series.map((s, j) => {
-            const v = s.values[i] ?? 0;
-            return <rect key={`${l}-${s.name}`} x={i * W + W * 0.15 + j * bw} width={bw * 0.92} y={Math.min(y(v), y(0))} height={Math.abs(y(v) - y(0)) || 0.5} fill={s.color} rx="0.6" />;
-          }),
-        )}
-        {line && (
-          <polyline
-            points={line.values.map((v, i) => `${i * W + W / 2},${y(v)}`).join(" ")}
-            fill="none"
-            stroke="#0d0d10"
-            strokeWidth="2"
-            vectorEffect="non-scaling-stroke"
-          />
-        )}
-      </svg>
-      <div className="grid text-center text-[11px] text-slate" style={{ gridTemplateColumns: `repeat(${labels.length}, minmax(0, 1fr))` }}>
-        {labels.map((l) => (
-          <span key={l}>{l}</span>
-        ))}
-      </div>
-      <figcaption className="flex flex-wrap gap-3 text-xs text-slate">
-        {series.map((s) => (
-          <span key={s.name} className="inline-flex items-center gap-1.5">
-            <i className="size-2.5 rounded-sm" style={{ background: s.color }} /> {s.name}
-          </span>
-        ))}
-        {line && (
-          <span className="inline-flex items-center gap-1.5">
-            <i className="h-0.5 w-3 bg-ink" /> {line.name}
-          </span>
-        )}
-      </figcaption>
-    </figure>
   );
 }
 
@@ -316,7 +254,7 @@ function Overview({ f, books, w, goal, onExpense, onIncome, onPL, onBudget, canI
 
       <div className="grid gap-4 lg:grid-cols-[3fr_2fr]">
         <Card title="Money flow">
-          <Columns
+          <ColumnChart
             title={`Revenue and costs for ${w.label}`}
             labels={bs.map((b) => b.label)}
             series={[
@@ -324,6 +262,7 @@ function Overview({ f, books, w, goal, onExpense, onIncome, onPL, onBudget, canI
               { name: "Costs", color: ORANGE, values: per.map((p) => p.cos + p.totalOpex) },
             ]}
             line={{ name: "Net profit", values: per.map((p) => p.op) }}
+            format={compactNaira}
           />
         </Card>
         <Card title="Money in and out">
@@ -787,7 +726,7 @@ function ProfitLoss({ f, books, w, onAsset }: { f: F; books: Books; w: W; onAsse
         </Card>
       )}
       <Card title={`Profit and loss, ${yr}`}>
-        <Columns
+        <ColumnChart
           title={`Revenue and costs by month in ${yr}`}
           labels={cols.map((m) => monthName(m, true).slice(0, 3))}
           series={[
@@ -795,6 +734,7 @@ function ProfitLoss({ f, books, w, onAsset }: { f: F; books: Books; w: W; onAsse
             { name: "Costs", color: ORANGE, values: pls.map((p) => p.cos + p.totalOpex) },
           ]}
           line={{ name: "Net profit", values: pls.map((p) => p.op) }}
+          format={compactNaira}
         />
         <div className="mt-4 overflow-x-auto">
           <table className="w-full text-sm" style={{ minWidth: `${260 + (cols.length + 1) * 84}px` }}>
@@ -933,7 +873,7 @@ function Projections({ f, books, goal }: { f: F; books: Books; goal: number }) {
         <Stat l="Monthly revenue goal" v={money(goal, "NGN", true)} s={gap ? `${money(gap, "NGN", true)} short: about ${Math.ceil(gap / 800000)} clients at ₦800k or ${Math.ceil(gap / 1500000)} at ₦1.5M` : "covered by retainers"} />
       </div>
       <Card title="The next six months">
-        <Columns
+        <ColumnChart
           title="Projected revenue and costs for the next six months"
           labels={ahead.map((a) => monthName(a.m, true).slice(0, 3))}
           series={[
@@ -941,6 +881,7 @@ function Projections({ f, books, goal }: { f: F; books: Books; goal: number }) {
             { name: "Costs", color: ORANGE, values: ahead.map((a) => a.cost) },
           ]}
           line={{ name: "Net profit", values: ahead.map((a) => a.net) }}
+          format={compactNaira}
         />
         <p className="mt-2 text-sm text-slate">
           Revenue is the higher of today&apos;s retainers ({money(recurring, "NGN", true)}) and the last {base.length} month average ({money(avgRev, "NGN", true)}). Costs are each month&apos;s budget, or {money(costBase, "NGN", true)}.
