@@ -51,8 +51,8 @@ import {
   retainerRows,
   sumPL,
 } from "@/lib/hq/finance-model";
-import { cell, money } from "@/lib/hq/money";
-import { addDays, compactNaira } from "@/lib/hq/work";
+import { CUR_NAMES, type Cur, cell, curSymbol, money } from "@/lib/hq/money";
+import { addDays, compactMoney } from "@/lib/hq/work";
 import { CHART, ColumnChart, Sparkline } from "./charts";
 import { cn } from "@/lib/utils";
 import { Bar, CardHead, Dialog, EmptyNote, Pill, useRun } from "./kit";
@@ -67,11 +67,13 @@ const TABS = [
   ["tax", "Tax"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
+/** Budgets, targets and projections are kept for the naira account only. */
+const NGN_ONLY: Tab[] = ["budget", "projections"];
 
 const BLUE = CHART.blue;
 const ORANGE = CHART.orange;
 
-export type FinanceProps = { books: Books; clients: { id: string; name: string }[]; goal: number; canInvoices: boolean };
+export type FinanceProps = { books: Books; cur: Cur; clients: { id: string; name: string }[]; goal: number; canInvoices: boolean };
 type Editing = { kind: "expense"; e: Partial<Expense> & { life?: number | null } } | { kind: "income"; x: Partial<Income> } | { kind: "asset"; a: Partial<Asset> } | null;
 
 /* ── Small pieces ────────────────────────────────────────────────────── */
@@ -123,10 +125,23 @@ const Seg = <T extends string>({ value, options, onChange, label }: { value: T; 
 
 /* ── The page ────────────────────────────────────────────────────────── */
 
-export function FinanceView({ books, clients, goal, canInvoices }: FinanceProps) {
-  const f = useMemo(() => finance(books), [books]);
+export function FinanceView({ books: all, cur: startCur, clients, goal, canInvoices }: FinanceProps) {
+  const [cur, setCur] = useState<Cur>(startCur);
+  const f = useMemo(() => finance(all, cur), [all, cur]);
+  // Every tab reads this account's records only.
+  const books = f.books;
   const today = books.today;
   const [tab, setTab] = useState<Tab>("overview");
+  const tabs = TABS.filter(([k]) => cur === "NGN" || !NGN_ONLY.includes(k));
+  const pickCur = (c: Cur) => {
+    setCur(c);
+    if (c !== "NGN" && NGN_ONLY.includes(tab)) setTab("overview");
+    // The account sits in the address so a link can open it; naira, the default, needs nothing.
+    const url = new URL(window.location.href);
+    if (c === "NGN") url.searchParams.delete("cur");
+    else url.searchParams.set("cur", c);
+    window.history.replaceState(null, "", url);
+  };
   const [range, setRange] = useState("month");
   const [m, setM] = useState(monthKey(today));
   const [editing, setEditing] = useState<Editing>(null);
@@ -134,8 +149,8 @@ export function FinanceView({ books, clients, goal, canInvoices }: FinanceProps)
   const months = Array.from({ length: 12 }, (_, i) => addMonth(monthKey(today), -i));
   const S = books.settings;
 
-  const newExpense = () => setEditing({ kind: "expense", e: { date: today, cat: "ops", currency: "NGN", acct: "business", method: "Bank transfer" } });
-  const newIncome = () => setEditing({ kind: "income", x: { date: today, type: "services", currency: "NGN", acct: "business" } });
+  const newExpense = () => setEditing({ kind: "expense", e: { date: today, cat: "ops", currency: cur, acct: "business", method: "Bank transfer" } });
+  const newIncome = () => setEditing({ kind: "income", x: { date: today, type: "services", currency: cur, acct: "business" } });
 
   const picker = (
     <select aria-label="Month" value={m} onChange={(e) => setM(e.target.value)} className="rounded-full border-2 border-ink bg-white px-3 py-1.5 text-sm font-semibold">
@@ -149,9 +164,13 @@ export function FinanceView({ books, clients, goal, canInvoices }: FinanceProps)
 
   return (
     <>
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <Seg label="Account" value={cur} options={ACCOUNT_OPTS} onChange={pickCur} />
+        <span className="text-sm text-slate">{cur === "NGN" ? "The naira account." : `The ${CUR_NAMES[cur].toLowerCase()} account, on its own. Nothing is converted.`}</span>
+      </div>
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <nav aria-label="Finance" className="-mx-1 flex flex-1 gap-1 overflow-x-auto px-1 pb-1">
-          {TABS.map(([k, l]) => (
+          {tabs.map(([k, l]) => (
             <button
               key={k}
               type="button"
@@ -173,17 +192,17 @@ export function FinanceView({ books, clients, goal, canInvoices }: FinanceProps)
           {(range === "month" || tab === "budget") && picker}
         </div>
       )}
-      {S.importedFrom && (
+      {S.importedFrom && cur === "NGN" && (
         <p className="mb-4 rounded-2xl bg-paper px-4 py-2.5 text-sm text-slate">
           January to {monthName(S.booksTo || "2026-10")} comes from your books ({S.importedFrom}), reconciled to the bank. From {monthName(addMonth(S.booksTo || "2026-10", 1))}, HQ keeps the books as you log money here.
         </p>
       )}
 
-      {tab === "overview" && <Overview f={f} books={books} w={w} goal={goal} onExpense={newExpense} onIncome={newIncome} onPL={() => setTab("pl")} onBudget={() => setTab("budget")} canInvoices={canInvoices} />}
-      {tab === "budget" && <Budget key={m} f={f} m={m} goal={goal} />}
+      {tab === "overview" && <Overview f={f} books={books} w={w} goal={cur === "NGN" ? goal : 0} onExpense={newExpense} onIncome={newIncome} onPL={() => setTab("pl")} onBudget={() => setTab("budget")} canInvoices={canInvoices} />}
+      {tab === "budget" && cur === "NGN" && <Budget key={m} f={f} m={m} goal={goal} />}
       {tab === "spend" && <Spend f={f} books={books} w={w} onEdit={setEditing} />}
       {tab === "pl" && <ProfitLoss f={f} books={books} w={w} onAsset={(a) => setEditing({ kind: "asset", a })} />}
-      {tab === "projections" && <Projections f={f} books={books} goal={goal} />}
+      {tab === "projections" && cur === "NGN" && <Projections f={f} books={books} goal={goal} />}
       {tab === "tax" && <TaxTab f={f} books={books} />}
 
       <Dialog open={editing?.kind === "expense"} onClose={() => setEditing(null)} title={editing?.kind === "expense" && editing.e.id ? "Edit expense" : "Add an expense"} wide>
@@ -193,13 +212,14 @@ export function FinanceView({ books, clients, goal, canInvoices }: FinanceProps)
         {editing?.kind === "income" && <IncomeForm x={editing.x} clients={clients} onDone={() => setEditing(null)} />}
       </Dialog>
       <Dialog open={editing?.kind === "asset"} onClose={() => setEditing(null)} title={editing?.kind === "asset" && editing.a.id ? "Edit asset" : "Add an asset"}>
-        {editing?.kind === "asset" && <AssetForm a={editing.a} onDone={() => setEditing(null)} />}
+        {editing?.kind === "asset" && <AssetForm a={editing.a} cur={cur} onDone={() => setEditing(null)} />}
       </Dialog>
     </>
   );
 }
 
 type F = ReturnType<typeof finance>;
+const ACCOUNT_OPTS = (["NGN", "USD", "GBP"] as const).map((c) => [c, `${curSymbol(c)} ${c}`] as const);
 type W = ReturnType<typeof finWindow>;
 
 /* ── Overview ────────────────────────────────────────────────────────── */
@@ -214,19 +234,19 @@ function Overview({ f, books, w, goal, onExpense, onIncome, onPL, onBudget, canI
   const cash = f.cashAt(books.today);
   const reserve = (Math.max(0, cur.op) * f.taxRateFor(bm)) / 100;
   const vs = w.month ? "vs last month" : `vs the ${w.short} before`;
-  const txns = finTxns(books, w.from, w.to).slice(0, 9);
-  const alerts = finAlerts(f, books, bm);
+  const txns = finTxns(f, w.from, w.to).slice(0, 9);
+  const alerts = finAlerts(f, bm);
   return (
     <div className="grid gap-4">
       <section className="grid gap-3 rounded-[24px] border-2 border-ink bg-ink p-5 text-white">
         <span className="text-xs font-bold tracking-[0.08em] text-lime uppercase">Net profit · {w.label}</span>
         <span className="flex flex-wrap items-baseline gap-3">
-          <b className="font-display text-5xl tabular-nums">{money(cur.op)}</b>
+          <b className="font-display text-5xl tabular-nums">{money(cur.op, f.cur)}</b>
           {cur.margin !== null && <Pill tone={cur.op >= 0 ? "lime" : "bad"}>{Math.round(cur.margin)}% margin</Pill>}
         </span>
         <span className="text-sm text-white/75">
-          Revenue {money(cur.rev)} · Costs {money(cur.cos + cur.totalOpex)}
-          {Math.abs(cur.setup) > 0.5 && ` · Before one-off costs ${money(cur.preSetup)}`}
+          Revenue {money(cur.rev, f.cur)} · Costs {money(cur.cos + cur.totalOpex, f.cur)}
+          {Math.abs(cur.setup) > 0.5 && ` · Before one-off costs ${money(cur.preSetup, f.cur)}`}
         </span>
         <div className="flex flex-wrap gap-2">
           <button type="button" onClick={onExpense} className={cn(btn.base, "border-white bg-white text-ink")}>
@@ -244,13 +264,13 @@ function Overview({ f, books, w, goal, onExpense, onIncome, onPL, onBudget, canI
       <div className="grid gap-3 md:grid-cols-3">
         <Stat
           l="Revenue"
-          v={money(cur.rev, "NGN", true)}
+          v={money(cur.rev, f.cur, true)}
           delta={pctChange(cur.rev, prev.rev)}
-          s={`${money(cur.r.retainers, "NGN", true)} retainers · ${money(cur.r.commission, "NGN", true)} commission · ${vs}${goal && w.month ? ` · ${Math.round((cur.rev / goal) * 100)}% of goal` : ""}`}
+          s={`${money(cur.r.retainers, f.cur, true)} retainers · ${money(cur.r.commission, f.cur, true)} commission · ${vs}${goal && w.month ? ` · ${Math.round((cur.rev / goal) * 100)}% of goal` : ""}`}
           spark={per.map((p) => p.rev)}
         />
-        <Stat l="Running costs" v={money(cur.opex, "NGN", true)} delta={pctChange(cur.opex, prev.opex)} invert s={vs} spark={per.map((p) => p.opex)} />
-        <Stat l="Cash at bank" v={money(cash, "NGN", true)} s={`Business account today · set aside ${money(reserve, "NGN", true)} for tax`} spark={bs.map((b) => f.cashAt(b.to < books.today ? b.to : books.today))} />
+        <Stat l="Running costs" v={money(cur.opex, f.cur, true)} delta={pctChange(cur.opex, prev.opex)} invert s={vs} spark={per.map((p) => p.opex)} />
+        <Stat l="Cash at bank" v={money(cash, f.cur, true)} s={`Business account today · set aside ${money(reserve, f.cur, true)} for tax`} spark={bs.map((b) => f.cashAt(b.to < books.today ? b.to : books.today))} />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-[3fr_2fr]">
@@ -263,7 +283,7 @@ function Overview({ f, books, w, goal, onExpense, onIncome, onPL, onBudget, canI
               { name: "Costs", color: ORANGE, values: per.map((p) => p.cos + p.totalOpex) },
             ]}
             line={{ name: "Net profit", values: per.map((p) => p.op) }}
-            format={compactNaira}
+            format={(v) => compactMoney(v, f.cur)}
           />
         </Card>
         <Card title="Money in and out">
@@ -306,7 +326,7 @@ function Overview({ f, books, w, goal, onExpense, onIncome, onPL, onBudget, canI
               ))}
             </ul>
           ) : (
-            <EmptyNote title="All clear.">Spend is inside budget and nothing is overdue.</EmptyNote>
+            <EmptyNote title="All clear.">{f.hasBudgets ? "Spend is inside budget and nothing is overdue." : "Nothing is overdue."}</EmptyNote>
           )}
         </Card>
       </div>
@@ -321,16 +341,16 @@ function RetainerCard({ f, books, m, canInvoices }: { f: F; books: Books; m: str
   const booked = books.booked.find((b) => b.month === m);
   if (booked?.source === "books") {
     return (
-      <Card title={`Client fees, ${monthName(m)}`} aside={<Pill tone="sky">{money(f.revenueFor(m).services, "NGN", true)}</Pill>}>
+      <Card title={`Client fees, ${monthName(m)}`} aside={<Pill tone="sky">{money(f.revenueFor(m).services, f.cur, true)}</Pill>}>
         <p className="text-sm text-slate">This month is closed from your books, so client fees count when they were received, not as retainers.</p>
       </Card>
     );
   }
-  const rows = retainerRows(f, books, m);
-  const total = rows.filter((r) => !r.skip).reduce((t, r) => t + (f.toNGN(r.fee, r.currency) ?? 0), 0);
+  const rows = retainerRows(f, m);
+  const total = rows.filter((r) => !r.skip).reduce((t, r) => t + (Number(r.fee) || 0), 0);
   const locked = !!booked?.locked;
   return (
-    <Card title="Confirmed monthly revenue" aside={<Pill tone="sky">{money(total, "NGN", true)}</Pill>}>
+    <Card title="Confirmed monthly revenue" aside={<Pill tone="sky">{money(total, f.cur, true)}</Pill>}>
       {rows.length ? (
         <ul className="grid gap-2">
           {rows.map((r) => (
@@ -373,8 +393,9 @@ function RetainerCard({ f, books, m, canInvoices }: { f: F; books: Books; m: str
 
 function BudgetCard({ f, w, bm, onBudget }: { f: F; w: W; bm: string; onBudget: () => void }) {
   const cur = f.plIn(w.from, w.to);
-  const budget = f.budgetTotal(bm);
+  const budget = f.hasBudgets ? f.budgetTotal(bm) : 0;
   const used = cur.opex;
+  const showBudget = !!w.month && f.hasBudgets;
   const pct = budget ? (used / budget) * 100 : 0;
   const cats = Object.entries(cur.s.byCat)
     .filter(([k, v]) => v > 0 && ["opex", "cos", "setup"].includes(catGroup(k)))
@@ -383,18 +404,18 @@ function BudgetCard({ f, w, bm, onBudget }: { f: F; w: W; bm: string; onBudget: 
   const rest = cats.slice(6).reduce((t, [, v]) => t + v, 0);
   const max = Math.max(1, ...top.map(([, v]) => v), rest);
   return (
-    <Card title={w.month ? "Budget used" : "Where the money went"}>
-      {w.month &&
+    <Card title={showBudget ? "Budget used" : "Where the money went"}>
+      {showBudget &&
         (budget ? (
           <div className="mb-3 grid gap-1.5">
             <span className="flex items-baseline gap-2">
-              <b className="font-display text-2xl tabular-nums">{money(used, "NGN", true)}</b>
-              <span className="text-sm text-slate">of {money(budget, "NGN", true)}</span>
+              <b className="font-display text-2xl tabular-nums">{money(used, f.cur, true)}</b>
+              <span className="text-sm text-slate">of {money(budget, f.cur, true)}</span>
               <span className="flex-1" />
               <Pill tone={pct > 100 ? "bad" : pct > 85 ? "warn" : "ok"}>{Math.round(pct)}%</Pill>
             </span>
             <Bar pct={pct} tone={pct > 100 ? "bad" : pct > 85 ? "warn" : "ok"} label="Budget used" />
-            <span className="text-sm text-slate">{budget >= used ? `${money(budget - used, "NGN", true)} left` : `${money(used - budget, "NGN", true)} over`}</span>
+            <span className="text-sm text-slate">{budget >= used ? `${money(budget - used, f.cur, true)} left` : `${money(used - budget, f.cur, true)} over`}</span>
           </div>
         ) : (
           <div className="mb-3 flex flex-wrap items-center gap-2 text-sm text-slate">
@@ -410,7 +431,7 @@ function BudgetCard({ f, w, bm, onBudget }: { f: F; w: W; bm: string; onBudget: 
             <li key={k} className="grid gap-0.5 text-sm">
               <span className="flex gap-2">
                 <span className="min-w-0 flex-1 truncate">{k === "__rest" ? "Everything else" : catLabel(k)}</span>
-                <b className="tabular-nums">{money(v, "NGN", true)}</b>
+                <b className="tabular-nums">{money(v, f.cur, true)}</b>
               </span>
               <span className="block h-1.5 rounded-full bg-paper">
                 <i className="block h-full rounded-full" style={{ width: `${(v / max) * 100}%`, background: ORANGE }} />
@@ -444,9 +465,9 @@ function Budget({ f, m, goal }: { f: F; m: string; goal: number }) {
   return (
     <div className="grid gap-4">
       <div className="grid gap-3 md:grid-cols-3">
-        <Stat l="Budget" v={money(total, "NGN", true)} s={`Running costs for ${monthName(m)}`} />
-        <Stat l="Spent so far" v={money(s.opex, "NGN", true)} s={total ? `${Math.round((s.opex / total) * 100)}% of budget` : "no budget set"} />
-        <Stat l="Revenue target" v={money(r.total, "NGN", true)} s={`${target ? Math.round((r.total / target) * 100) : 0}% of ${money(target, "NGN", true)}`} />
+        <Stat l="Budget" v={money(total, f.cur, true)} s={`Running costs for ${monthName(m)}`} />
+        <Stat l="Spent so far" v={money(s.opex, f.cur, true)} s={total ? `${Math.round((s.opex / total) * 100)}% of budget` : "no budget set"} />
+        <Stat l="Revenue target" v={money(r.total, f.cur, true)} s={`${target ? Math.round((r.total / target) * 100) : 0}% of ${money(target, f.cur, true)}`} />
       </div>
       <Card
         title={`Budget for ${monthName(m)}`}
@@ -495,18 +516,18 @@ function Budget({ f, m, goal }: { f: F; m: string; goal: number }) {
                         onBlur={(e) => String(bud[k] ?? "") !== e.target.value && save({ ...vals, [k]: e.target.value })}
                       />
                     </td>
-                    <td className="py-1.5 text-right tabular-nums">{cell(a)}</td>
+                    <td className="py-1.5 text-right tabular-nums">{cell(a, f.cur)}</td>
                     <td className="py-1.5 pl-3">{b ? <Bar pct={(a / b) * 100} tone={a > b ? "bad" : a > b * 0.85 ? "warn" : "ok"} label={`${catLabel(k)} used`} /> : null}</td>
-                    <td className={cn("py-1.5 text-right tabular-nums", b && a > b && "text-[#c42b3c]")}>{b ? cell(b - a) : "-"}</td>
+                    <td className={cn("py-1.5 text-right tabular-nums", b && a > b && "text-[#c42b3c]")}>{b ? cell(b - a, f.cur) : "-"}</td>
                   </tr>
                 );
               })}
               <tr className="border-t-2 border-ink font-bold">
                 <td className="py-2">Total running costs</td>
-                <td className="py-2 tabular-nums">{cell(total)}</td>
-                <td className="py-2 text-right tabular-nums">{cell(s.opex)}</td>
+                <td className="py-2 tabular-nums">{cell(total, f.cur)}</td>
+                <td className="py-2 text-right tabular-nums">{cell(s.opex, f.cur)}</td>
                 <td />
-                <td className="py-2 text-right tabular-nums">{total ? cell(total - s.opex) : "-"}</td>
+                <td className="py-2 text-right tabular-nums">{total ? cell(total - s.opex, f.cur) : "-"}</td>
               </tr>
             </tbody>
           </table>
@@ -545,10 +566,10 @@ function Spend({ f, books, w, onEdit }: { f: F; books: Books; w: W; onEdit: (e: 
   return (
     <div className="grid gap-4">
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Stat l="Running costs" v={money(p.opex, "NGN", true)} s={`${exps.filter((e) => catGroup(e.cat) === "opex").length} entries`} />
-        <Stat l="One-off and cost of sales" v={money(p.setup + p.cos, "NGN", true)} />
-        <Stat l="Capital purchases" v={money(p.capex, "NGN", true)} s={`${money(atCost, "NGN", true)} on the register at cost`} />
-        <Stat l="Taken out by you" v={money(o.takenOut, "NGN", true)} s={`${money(o.putIn, "NGN", true)} put in · not counted as costs`} />
+        <Stat l="Running costs" v={money(p.opex, f.cur, true)} s={`${exps.filter((e) => catGroup(e.cat) === "opex").length} entries`} />
+        <Stat l="One-off and cost of sales" v={money(p.setup + p.cos, f.cur, true)} />
+        <Stat l="Capital purchases" v={money(p.capex, f.cur, true)} s={`${money(atCost, f.cur, true)} on the register at cost`} />
+        <Stat l="Taken out by you" v={money(o.takenOut, f.cur, true)} s={`${money(o.putIn, f.cur, true)} put in · not counted as costs`} />
       </div>
       <Card title="Money out" aside={<Seg label="Group" value={group} onChange={setGroup} options={[["all", `Everything ${exps.length}`] as const, ...groups.map(([g, l]) => [g, `${l} ${exps.filter((e) => catGroup(e.cat) === g).length}`] as const)]} />}>
         {shown.length ? (
@@ -590,7 +611,7 @@ function Spend({ f, books, w, onEdit }: { f: F; books: Books; w: W; onEdit: (e: 
           </div>
         )}
       </Card>
-      <Card title="Money in" aside={<Button size="sm" onClick={() => onEdit({ kind: "income", x: { date: books.today, type: "services", currency: "NGN", acct: "business" } })}>Income</Button>}>
+      <Card title="Money in" aside={<Button size="sm" onClick={() => onEdit({ kind: "income", x: { date: books.today, type: "services", currency: f.cur, acct: "business" } })}>Income</Button>}>
         {incs.length ? (
           <ul className="grid gap-1.5">
             {incs.slice(0, 200).map((x) => (
@@ -630,11 +651,13 @@ function ProfitLoss({ f, books, w, onAsset }: { f: F; books: Books; w: W; onAsse
   const usedOpex = OPEX.filter((k) => pls.some((p) => Math.abs(p.s.byCat[k] ?? 0) > 0.5));
   const usedSetup = EXP_CATS.filter((c) => c[2] === "setup" && pls.some((p) => Math.abs(p.s.byCat[c[0]] ?? 0) > 0.5)).map((c) => c[0]);
   const owners = cols.map((m) => f.ownerFor(m));
-  const stmts = S.statements ?? {};
+  const ngn = f.cur === "NGN";
+  // Bank statement closings are kept per account; the loan and the targets are naira only.
+  const stmts = (ngn ? S.statements : S.accounts?.[f.cur as "USD"]?.statements) ?? {};
   const hasStmt = cols.some((m) => typeof stmts[m] === "number");
   const cashEnd = f.cashAt(monthEnd(end) < books.today ? monthEnd(end) : books.today);
   const nbv = books.assets.reduce((t, a) => t + f.assetNBV(a, end), 0);
-  const loan = Number(S.loanBalance) || 0;
+  const loan = ngn ? Number(S.loanBalance) || 0 : 0;
   const exit = Number(S.targets?.exit) || 4000000;
   const streak = (() => {
     let best = 0;
@@ -699,10 +722,10 @@ function ProfitLoss({ f, books, w, onAsset }: { f: F; books: Books; w: W; onAsse
   return (
     <div className="grid gap-4">
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Stat l={`Revenue ${yr} so far`} v={money(ytd.rev)} />
-        <Stat l="Net profit" v={money(ytd.op)} s={`${ytd.margin === null ? "-" : `${Math.round(ytd.margin)}%`} margin · ${money(ytd.preSetup, "NGN", true)} before one-off costs`} />
-        <Stat l="Tax reserve so far" v={money(reserve, "NGN", true)} />
-        <Stat l="Average month" v={money(active.length ? ytd.op / active.length : 0, "NGN", true)} s={best ? `Best: ${monthName(best.m!)}, ${money(best.op, "NGN", true)}` : undefined} />
+        <Stat l={`Revenue ${yr} so far`} v={money(ytd.rev, f.cur)} />
+        <Stat l="Net profit" v={money(ytd.op, f.cur)} s={`${ytd.margin === null ? "-" : `${Math.round(ytd.margin)}%`} margin · ${money(ytd.preSetup, f.cur, true)} before one-off costs`} />
+        <Stat l="Tax reserve so far" v={money(reserve, f.cur, true)} />
+        <Stat l="Average month" v={money(active.length ? ytd.op / active.length : 0, f.cur, true)} s={best ? `Best: ${monthName(best.m!)}, ${money(best.op, f.cur, true)}` : undefined} />
       </div>
       {range && rangeOwner && (
         <Card title={`Statement for ${w.label}`}>
@@ -721,7 +744,7 @@ function ProfitLoss({ f, books, w, onAsset }: { f: F; books: Books; w: W; onAsse
             ).map(([l, v]) => (
               <div key={l} className="flex justify-between gap-2 border-b border-ink/10 py-1">
                 <dt>{l}</dt>
-                <dd className="font-semibold tabular-nums">{money(v)}</dd>
+                <dd className="font-semibold tabular-nums">{money(v, f.cur)}</dd>
               </div>
             ))}
           </dl>
@@ -736,7 +759,7 @@ function ProfitLoss({ f, books, w, onAsset }: { f: F; books: Books; w: W; onAsse
             { name: "Costs", color: ORANGE, values: pls.map((p) => p.cos + p.totalOpex) },
           ]}
           line={{ name: "Net profit", values: pls.map((p) => p.op) }}
-          format={compactNaira}
+          format={(v) => compactMoney(v, f.cur)}
         />
         <div className="mt-4 overflow-x-auto">
           <table className="w-full text-sm" style={{ minWidth: `${260 + (cols.length + 1) * 84}px` }}>
@@ -766,11 +789,11 @@ function ProfitLoss({ f, books, w, onAsset }: { f: F; books: Books; w: W; onAsse
                       const v = r.get(p, i);
                       return (
                         <td key={p.m} className={cn("py-1 text-right tabular-nums", v < -0.5 && "text-[#c42b3c]")}>
-                          {r.pct ? (p.rev ? `${Math.round(v)}%` : "-") : cell(v)}
+                          {r.pct ? (p.rev ? `${Math.round(v)}%` : "-") : cell(v, f.cur)}
                         </td>
                       );
                     })}
-                    <td className="py-1 pl-3 text-right tabular-nums">{r.pct ? (ytd.rev ? `${Math.round(ytdOf(r))}%` : "-") : cell(ytdOf(r))}</td>
+                    <td className="py-1 pl-3 text-right tabular-nums">{r.pct ? (ytd.rev ? `${Math.round(ytdOf(r))}%` : "-") : cell(ytdOf(r), f.cur)}</td>
                   </tr>
                 ),
               )}
@@ -786,31 +809,35 @@ function ProfitLoss({ f, books, w, onAsset }: { f: F; books: Books; w: W; onAsse
                 ["Cash at bank", cashEnd],
                 ["Assets at cost", books.assets.reduce((t, a) => t + a.cost, 0)],
                 ["Assets, net book value", nbv],
-                ["Loan owed", loan],
+                ...(ngn ? ([["Loan owed", loan]] as const) : []),
                 ["Net assets", cashEnd + nbv - loan],
               ] as const
             ).map(([l, v]) => (
               <div key={l} className={cn("flex justify-between gap-2 border-b border-ink/10 py-1", l === "Net assets" && "font-bold")}>
                 <dt>{l}</dt>
-                <dd className="tabular-nums">{money(v)}</dd>
+                <dd className="tabular-nums">{money(v, f.cur)}</dd>
               </div>
             ))}
           </dl>
+          {ngn && (
           <p className="mt-3 text-sm text-slate">
-            Target net profit {money(Number(S.targets?.netProfit) || 3000000, "NGN", true)} a month. Months at or above {money(exit, "NGN", true)}: {atExit}
+            Target net profit {money(Number(S.targets?.netProfit) || 3000000, f.cur, true)} a month. Months at or above {money(exit, f.cur, true)}: {atExit}
             {streak >= 2 ? " (two in a row reached)" : ""}.
           </p>
+          )}
           <form
             className="mt-3 grid gap-2 sm:grid-cols-2"
             onSubmit={(e) => {
               e.preventDefault();
               const fd = Object.fromEntries(new FormData(e.currentTarget));
-              run(() => saveFinanceFigures({ ...fd, statementMonth: end }));
+              run(() => saveFinanceFigures({ ...fd, statementMonth: end, cur: f.cur }));
             }}
           >
-            <Field label="Loan owed">
-              <NumberInput name="loanBalance" min={0} defaultValue={loan || ""} className={fieldClass} />
-            </Field>
+            {ngn && (
+              <Field label="Loan owed">
+                <NumberInput name="loanBalance" min={0} defaultValue={loan || ""} className={fieldClass} />
+              </Field>
+            )}
             <Field label={`Bank statement closing, ${monthName(end, true)}`}>
               <NumberInput name="statement" step="0.01" defaultValue={typeof stmts[end] === "number" ? String(stmts[end]) : ""} className={fieldClass} />
             </Field>
@@ -819,7 +846,7 @@ function ProfitLoss({ f, books, w, onAsset }: { f: F; books: Books; w: W; onAsse
             </button>
           </form>
         </Card>
-        <Card title="Asset register" aside={<Button size="sm" onClick={() => onAsset({ date: books.today, life: 36 })}>Asset</Button>}>
+        <Card title="Asset register" aside={<Button size="sm" onClick={() => onAsset({ date: books.today, life: 36, currency: f.cur })}>Asset</Button>}>
           {books.assets.length ? (
             <ul className="grid gap-2">
               {books.assets.map((a) => (
@@ -828,10 +855,10 @@ function ProfitLoss({ f, books, w, onAsset }: { f: F; books: Books; w: W; onAsse
                     <span className="min-w-0 flex-1">
                       <b className="font-semibold">{a.name}</b>
                       <span className="block text-xs text-slate">
-                        {a.date ? shortDay(a.date) : "No date"} · {money(a.cost)} over {Math.round(((a.life || 36) / 12) * 10) / 10} years · {money(f.assetMonthly(a))} a month
+                        {a.date ? shortDay(a.date) : "No date"} · {money(a.cost, f.cur)} over {Math.round(((a.life || 36) / 12) * 10) / 10} years · {money(f.assetMonthly(a), f.cur)} a month
                       </span>
                     </span>
-                    <b className="tabular-nums">{money(f.assetNBV(a, end))}</b>
+                    <b className="tabular-nums">{money(f.assetNBV(a, end), f.cur)}</b>
                   </button>
                 </li>
               ))}
@@ -869,10 +896,10 @@ function Projections({ f, books, goal }: { f: F; books: Books; goal: number }) {
   return (
     <div className="grid gap-4">
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Stat l="Break-even revenue" v={money(costBase, "NGN", true)} s="a month, to cover running costs" />
-        <Stat l={`For a ${Math.round(target * 100)}% margin`} v={money(costBase / (1 - target), "NGN", true)} s={`${money(costBase / (1 - target / (1 - tr)), "NGN", true)} to keep it after tax`} />
+        <Stat l="Break-even revenue" v={money(costBase, f.cur, true)} s="a month, to cover running costs" />
+        <Stat l={`For a ${Math.round(target * 100)}% margin`} v={money(costBase / (1 - target), f.cur, true)} s={`${money(costBase / (1 - target / (1 - tr)), f.cur, true)} to keep it after tax`} />
         <Stat l="Runway" v={runway === null ? "-" : `${runway.toFixed(1)} months`} s="cash over average running costs" />
-        <Stat l="Monthly revenue goal" v={money(goal, "NGN", true)} s={gap ? `${money(gap, "NGN", true)} short: about ${Math.ceil(gap / 800000)} clients at ₦800k or ${Math.ceil(gap / 1500000)} at ₦1.5M` : "covered by retainers"} />
+        <Stat l="Monthly revenue goal" v={money(goal, f.cur, true)} s={gap ? `${money(gap, f.cur, true)} short: about ${Math.ceil(gap / 800000)} clients at ₦800k or ${Math.ceil(gap / 1500000)} at ₦1.5M` : "covered by retainers"} />
       </div>
       <Card title="The next six months">
         <ColumnChart
@@ -883,10 +910,10 @@ function Projections({ f, books, goal }: { f: F; books: Books; goal: number }) {
             { name: "Costs", color: ORANGE, values: ahead.map((a) => a.cost) },
           ]}
           line={{ name: "Net profit", values: ahead.map((a) => a.net) }}
-          format={compactNaira}
+          format={(v) => compactMoney(v, f.cur)}
         />
         <p className="mt-2 text-sm text-slate">
-          Revenue is the higher of today&apos;s retainers ({money(recurring, "NGN", true)}) and the last {base.length} month average ({money(avgRev, "NGN", true)}). Costs are each month&apos;s budget, or {money(costBase, "NGN", true)}.
+          Revenue is the higher of today&apos;s retainers ({money(recurring, f.cur, true)}) and the last {base.length} month average ({money(avgRev, f.cur, true)}). Costs are each month&apos;s budget, or {money(costBase, f.cur, true)}.
         </p>
       </Card>
       <Card title="Assumptions">
@@ -949,6 +976,7 @@ function TaxTab({ f, books }: { f: F; books: Books }) {
   const lastM = addMonth(now, -1);
   const salaries = books.expenses.filter((e) => e.cat === "salaries" && e.date.slice(0, 7) === lastM);
   const anySalaries = books.expenses.some((e) => e.cat === "salaries");
+  const ngn = f.cur === "NGN";
   const coming = [
     ...(anySalaries ? [{ when: `10 ${monthName(addMonth(now, 1))}`, what: "PAYE for this month's salaries" }] : []),
     { when: `21 ${monthName(addMonth(now, 1))}`, what: "VAT and WHT returns for this month" },
@@ -956,10 +984,15 @@ function TaxTab({ f, books }: { f: F; books: Books }) {
   ];
   return (
     <div className="grid gap-4">
-      {pre.length > 0 && (
+      {!ngn && (
+        <p className="rounded-2xl bg-paper px-4 py-2.5 text-sm text-slate">
+          An estimate for the {CUR_NAMES[f.cur].toLowerCase()} account on its own, at the same rates as the naira account. Nothing is converted: your accountant adds the accounts together in naira for the return. The tax details and the rate tests are on the naira account.
+        </p>
+      )}
+      {pre.length > 0 && (ngn || pre.some((p) => Math.abs(p.op) >= 0.5)) && (
         <Card title={`Before incorporation, ${monthName(`${yr}-01`, true).slice(0, 3)} to ${monthName(preEnd, true).slice(0, 3)}`}>
           <p className="text-sm">
-            Profit {money(pre.reduce((t, p) => t + p.op, 0))}. Set aside {money(pre.reduce((t, p) => t + Math.max(0, p.op), 0) * (rr / 100))} at {rr}% for personal income tax on it.
+            Profit {money(pre.reduce((t, p) => t + p.op, 0), f.cur)}. Set aside {money(pre.reduce((t, p) => t + Math.max(0, p.op), 0) * (rr / 100), f.cur)} at {rr}% for personal income tax on it.
           </p>
         </Card>
       )}
@@ -967,26 +1000,28 @@ function TaxTab({ f, books }: { f: F; books: Books }) {
         <span className="text-xs font-bold tracking-[0.08em] text-lime uppercase">First company tax return due</span>
         <b className="font-display text-4xl">{longD(tp.due)}</b>
         <span className="text-sm text-white/75">
-          {Math.max(0, Math.floor(daysToDue / 30))} months to go · estimated bill {money(due)} · put aside {money(due / toDue)} a month
+          {Math.max(0, Math.floor(daysToDue / 30))} months to go · estimated bill {money(due, f.cur)} · put aside {money(due / toDue, f.cur)} a month
         </span>
       </section>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Stat l="Revenue this tax period" v={money(pls.reduce((t, p) => t + p.rev, 0), "NGN", true)} />
-        <Stat l="Assessable profit" v={money(profit, "NGN", true)} s={`about ${money(proj, "NGN", true)} by ${monthName(tp.end.slice(0, 7))}`} />
-        <Stat l="Company tax and levy" v={money(cit + levy, "NGN", true)} s={sc.small ? "small company: 0%" : `${TAXR.cit}% plus ${TAXR.levy}% levy`} />
-        <Stat l="WHT credits" v={money(wht, "NGN", true)} s="taken off the company tax" />
+        <Stat l="Revenue this tax period" v={money(pls.reduce((t, p) => t + p.rev, 0), f.cur, true)} />
+        <Stat l="Assessable profit" v={money(profit, f.cur, true)} s={`about ${money(proj, f.cur, true)} by ${monthName(tp.end.slice(0, 7))}`} />
+        <Stat l="Company tax and levy" v={money(cit + levy, f.cur, true)} s={sc.small ? "small company: 0%" : `${TAXR.cit}% plus ${TAXR.levy}% levy`} />
+        <Stat l="WHT credits" v={money(wht, f.cur, true)} s="taken off the company tax" />
       </div>
       <div className="grid gap-4 lg:grid-cols-2">
+        {ngn && (
         <Card title="Rate tests">
           <ul className="grid gap-1.5 text-sm">
-            <li>Turnover {money(sc.annual, "NGN", true)} a year {sc.annual <= 100e6 ? "is" : "isn't"} under ₦100M.</li>
-            <li>Fixed assets {money(sc.fixed, "NGN", true)} {sc.fixed <= 250e6 ? "are" : "aren't"} under ₦250M.</li>
+            <li>Turnover {money(sc.annual, f.cur, true)} a year {sc.annual <= 100e6 ? "is" : "isn't"} under ₦100M.</li>
+            <li>Fixed assets {money(sc.fixed, f.cur, true)} {sc.fixed <= 250e6 ? "are" : "aren't"} under ₦250M.</li>
             <li>{sc.prof ? "Professional services don't qualify as a small company." : "Not a professional services firm."}</li>
             <li>
               <b>{sc.small ? "Small company: 0% company tax." : `Company tax at ${TAXR.cit}% plus the ${TAXR.levy}% development levy.`}</b>
             </li>
           </ul>
         </Card>
+        )}
         <Card title="Coming up">
           <ul className="grid gap-1.5 text-sm">
             {coming.map((c) => (
@@ -1002,11 +1037,12 @@ function TaxTab({ f, books }: { f: F; books: Books }) {
             {vatMonths.map(({ m, v }) => (
               <li key={m} className="flex justify-between">
                 <span>{monthName(m)}</span>
-                <b className="tabular-nums">{cell(v)}</b>
+                <b className="tabular-nums">{cell(v, f.cur)}</b>
               </li>
             ))}
           </ul>
         </Card>
+        {ngn && (
         <Card title={`PAYE, ${monthName(lastM)}`}>
           {salaries.length ? (
             <ul className="grid gap-1 text-sm">
@@ -1014,7 +1050,7 @@ function TaxTab({ f, books }: { f: F; books: Books }) {
                 <li key={e.id} className="flex justify-between gap-2">
                   <span className="truncate">{e.description}</span>
                   <span className="tabular-nums">
-                    {money(e.amount)} · PAYE {money(payeMonthly(e.amount))}
+                    {money(e.amount, f.cur)} · PAYE {money(payeMonthly(e.amount), f.cur)}
                   </span>
                 </li>
               ))}
@@ -1023,7 +1059,9 @@ function TaxTab({ f, books }: { f: F; books: Books }) {
             <p className="text-sm text-slate">No salaries logged last month.</p>
           )}
         </Card>
+        )}
       </div>
+      {ngn && (
       <Card title="Tax details">
         <form
           className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
@@ -1068,6 +1106,7 @@ function TaxTab({ f, books }: { f: F; books: Books }) {
           </button>
         </form>
       </Card>
+      )}
     </div>
   );
 }
@@ -1261,9 +1300,10 @@ function IncomeForm({ x, clients, onDone }: { x: Partial<Income>; clients: { id:
   );
 }
 
-function AssetForm({ a, onDone }: { a: Partial<Asset>; onDone: () => void }) {
+function AssetForm({ a, cur, onDone }: { a: Partial<Asset>; cur: Cur; onDone: () => void }) {
   const { run, pending } = useRun();
-  const [d, setD] = useState({ name: s(a.name), date: s(a.date), cost: s(a.cost), life: s(a.life ?? 36), notes: s(a.notes) });
+  const currency = a.currency || cur;
+  const [d, setD] = useState({ name: s(a.name), date: s(a.date), cost: s(a.cost), life: s(a.life ?? 36), notes: s(a.notes), currency });
   const bind = (k: keyof typeof d) => ({ value: d[k], onChange: (ev: React.ChangeEvent<HTMLInputElement>) => setD((y) => ({ ...y, [k]: ev.target.value })) });
   return (
     <form className="grid gap-3 sm:grid-cols-2" onSubmit={(ev) => (ev.preventDefault(), run(() => saveAssetAction(a.id ?? null, d)).then((ok) => ok && onDone()))}>
@@ -1273,7 +1313,7 @@ function AssetForm({ a, onDone }: { a: Partial<Asset>; onDone: () => void }) {
       <Field label="Bought on">
         <input required type="date" className={fieldClass} {...bind("date")} />
       </Field>
-      <Field label="Cost in ₦">
+      <Field label={`Cost in ${curSymbol(currency)}`}>
         <NumberInput required min={0} className={fieldClass} {...bind("cost")} />
       </Field>
       <Field label="Useful life (months)">

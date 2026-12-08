@@ -3,6 +3,9 @@
 import { useState } from "react";
 import { Download } from "lucide-react";
 import { saveGoals, saveProfile, syncSheetNowAction } from "@/app/savvy-hq/(hq)/settings/actions";
+import { saveOpeningsAction } from "@/app/savvy-hq/(hq)/finance/actions";
+import type { FinSettings } from "@/lib/hq/finance-model";
+import { CURRENCIES, CUR_NAMES, curSymbol } from "@/lib/hq/money";
 import type { SyncStatus } from "@/lib/hq/records-sheet";
 import { Field, Panel, btn, fieldClass } from "@/components/desk/ui";
 import type { GeneralSettings, Person, Workday } from "@/lib/hq/data";
@@ -20,6 +23,8 @@ type Props = {
   workday: Workday;
   backupDays: number | null;
   invoice: InvoiceSettings | null;
+  /** The accounts' opening balances, for people with Finance. */
+  openings: Pick<FinSettings, "openingCash" | "openingDate" | "accounts"> | null;
   sheet: { on: boolean; url: string; last: SyncStatus | null } | null;
 };
 
@@ -29,7 +34,7 @@ function useForm<T extends Record<string, string>>(initial: T) {
   return { d, bind };
 }
 
-export function SettingsView({ me, canEditGoals, owner, general, workday, backupDays, invoice, sheet }: Props) {
+export function SettingsView({ me, canEditGoals, owner, general, workday, backupDays, invoice, openings, sheet }: Props) {
   const { run, pending } = useRun();
   const profile = useForm({
     name: me.name,
@@ -42,10 +47,6 @@ export function SettingsView({ me, canEditGoals, owner, general, workday, backup
   const goals = useForm({
     monthlyGoal: String(general.monthlyGoal ?? 20000000),
     annualGoal: String(general.annualGoal ?? 240000000),
-    fxUSD: String(general.fx?.USD ?? ""),
-    fxGBP: String(general.fx?.GBP ?? ""),
-    fxEUR: String(general.fx?.EUR ?? ""),
-    fxCAD: String(general.fx?.CAD ?? ""),
     studioDesk: general.studioDesk ?? "",
     start: workday.start,
     end: workday.end,
@@ -123,8 +124,8 @@ export function SettingsView({ me, canEditGoals, owner, general, workday, backup
             }}
           >
             <div className="sm:col-span-2">
-              <h2 className="text-lg font-bold">Goals, exchange rates and working hours</h2>
-              <p className="text-sm text-slate">The goals feed the Command centre. Foreign currency counts toward them once its rate is set. Working hours set lateness and full or half days in Attendance.</p>
+              <h2 className="text-lg font-bold">Goals and working hours</h2>
+              <p className="text-sm text-slate">The goals feed the Command centre and count the naira account. Working hours set lateness and full or half days in Attendance.</p>
             </div>
             <Field label="Monthly revenue goal (₦)">
               <NumberInput min={0} className={fieldClass} {...goals.bind("monthlyGoal")} />
@@ -132,11 +133,6 @@ export function SettingsView({ me, canEditGoals, owner, general, workday, backup
             <Field label="Annual revenue goal (₦)">
               <NumberInput min={0} className={fieldClass} {...goals.bind("annualGoal")} />
             </Field>
-            {(["USD", "GBP", "EUR", "CAD"] as const).map((c) => (
-              <Field key={c} label={`₦ per 1 ${c}`}>
-                <NumberInput min={0} step="any" placeholder="Today's rate" className={fieldClass} {...goals.bind(`fx${c}`)} />
-              </Field>
-            ))}
             <Field label="Workday starts">
               <input type="time" className={fieldClass} {...goals.bind("start")} />
             </Field>
@@ -161,8 +157,59 @@ export function SettingsView({ me, canEditGoals, owner, general, workday, backup
           </form>
         </Panel>
       )}
+      {openings && <Openings s={openings} />}
       {invoice && <InvoiceDetails s={invoice} />}
     </div>
+  );
+}
+
+/** Where each account's cash starts from. The three accounts are kept apart and never converted. */
+function Openings({ s }: { s: NonNullable<Props["openings"]> }) {
+  const { run, pending } = useRun();
+  const form = useForm(
+    Object.fromEntries(
+      CURRENCIES.flatMap((c) => {
+        const o = c === "NGN" ? { openingCash: s.openingCash, openingDate: s.openingDate } : s.accounts?.[c];
+        return [
+          [`cash${c}`, o?.openingCash === undefined ? "" : String(o.openingCash)],
+          [`date${c}`, o?.openingDate ?? ""],
+        ];
+      }),
+    ) as Record<string, string>,
+  );
+  return (
+    <Panel>
+      <form
+        className="grid gap-3 sm:grid-cols-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          run(() => saveOpeningsAction(form.d));
+        }}
+      >
+        <div className="sm:col-span-2">
+          <h2 className="text-lg font-bold">Accounts</h2>
+          <p className="text-sm text-slate">
+            Naira, dollars and pounds are kept as three separate accounts and never converted. Cash at bank in Finance starts from each account&apos;s opening balance on its start day.
+          </p>
+        </div>
+        {CURRENCIES.map((c) => (
+          <fieldset key={c} className="grid gap-3 sm:col-span-2 sm:grid-cols-2">
+            <legend className="mb-1 text-sm font-bold">
+              {CUR_NAMES[c]} account ({c})
+            </legend>
+            <Field label={`Opening balance (${curSymbol(c)})`}>
+              <NumberInput step="0.01" className={fieldClass} {...form.bind(`cash${c}`)} />
+            </Field>
+            <Field label="Starts from" hint={c === "NGN" ? undefined : "Leave empty to start with the naira account"}>
+              <input type="date" className={fieldClass} {...form.bind(`date${c}`)} />
+            </Field>
+          </fieldset>
+        ))}
+        <button type="submit" disabled={pending} className={cn(btn.base, btn.primary, "justify-self-start")}>
+          Save opening balances
+        </button>
+      </form>
+    </Panel>
   );
 }
 

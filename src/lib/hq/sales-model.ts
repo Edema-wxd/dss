@@ -42,7 +42,7 @@ export const TALENT_STAGES = [
 export const stagesFor = (kind: string): Pairs => (kind === "talent" ? TALENT_STAGES : SALES_STAGES);
 
 export const REL_TYPES = ["Brand", "Agency", "PR and media", "Event or promoter", "Production", "Other"] as const;
-export const CURRENCIES = ["NGN", "USD", "GBP", "EUR", "CAD"] as const;
+export { CURRENCIES } from "./money";
 export const SOURCES = ["Referral", "Visibility Session", "Website", "Instagram", "LinkedIn", "Event", "Cold outreach", "Imported list", "Other"] as const;
 
 export const CLIENT_STATUS = [

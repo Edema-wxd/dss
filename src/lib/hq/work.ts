@@ -2,6 +2,8 @@
 // repeating tasks, carrying work to the next day, and KPI scores. Ported from HQ's
 // d-today.js, l-actions.js and h-ops.js. Pure functions only, so they're easy to test.
 
+import { type CurTotals, curSymbol } from "./money";
+
 /* ── Dates (always the studio's day: Africa/Lagos) ───────────────────── */
 
 const TZ = "Africa/Lagos";
@@ -250,3 +252,14 @@ export function compactNaira(n: number) {
   const s = a >= 1e6 ? `${Math.round((a / 1e6) * 10) / 10}M` : a >= 1e3 ? `${Math.round(a / 1e3)}k` : String(Math.round(a));
   return `${n < 0 ? "-" : ""}₦${s}`;
 }
+
+/** compactNaira's style for any of the three currencies: ₦350k, $3.5k, £1.2M. */
+export function compactMoney(n: number, cur = "NGN") {
+  if (cur === "NGN") return compactNaira(n);
+  const a = Math.abs(n);
+  const s = a >= 1e6 ? `${Math.round((a / 1e6) * 10) / 10}M` : a >= 1e4 ? `${Math.round(a / 1e3)}k` : a >= 1e3 ? `${Math.round(a / 100) / 10}k` : String(Math.round(a));
+  return `${n < 0 ? "-" : ""}${curSymbol(cur)}${s}`;
+}
+
+/** "₦4.2M · $3.5k": one compact figure per currency, or ₦0 when there's nothing. */
+export const compactEach = (totals: CurTotals, empty = compactNaira(0)) => (totals.length ? totals.map(([c, v]) => compactMoney(v, c)).join(" · ") : empty);

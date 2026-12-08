@@ -19,7 +19,6 @@ function booksFromExport(path: string, today: string): Books {
   const id = (p: string) => p.slice(p.lastIndexOf("/") + 1);
   return {
     today,
-    fx: docs["settings/general"]?.fx ?? {},
     settings: docs["fin/settings"] ?? {},
     expenses: under("fin/main/expenses/").map(([p, d]) => ({
       id: id(p), date: d.date, amount: Number(d.amount), currency: d.currency || "NGN", cat: d.cat, acct: d.acct || "business",
@@ -32,7 +31,7 @@ function booksFromExport(path: string, today: string): Books {
     })),
     invoices: [],
     booked: under("fin/main/booked/").map(([p, d]) => ({ month: id(p), locked: !!d.locked, source: d.source ?? "", lines: d.lines ?? [], seen: d.seen ?? [] })),
-    assets: under("fin/main/assets/").map(([p, d]) => ({ id: id(p), name: d.name, cost: Number(d.cost), date: d.date ?? "", firstMonth: d.firstMonth ?? "", life: d.life ?? null, notes: d.notes ?? "" })),
+    assets: under("fin/main/assets/").map(([p, d]) => ({ id: id(p), name: d.name, cost: Number(d.cost), currency: "NGN", date: d.date ?? "", firstMonth: d.firstMonth ?? "", life: d.life ?? null, notes: d.notes ?? "" })),
     budgets: under("fin/main/budgets/").map(([p, d]) => ({ month: id(p), revenue: d.revenue ?? null, cats: d.cats ?? {} })),
     clients: under("clients/").map(([p, d]) => ({
       id: id(p), name: d.name, status: d.status, health: d.health ?? "", billing: d.billing ?? "", fee: d.fee ?? null, currency: d.currency || "NGN",

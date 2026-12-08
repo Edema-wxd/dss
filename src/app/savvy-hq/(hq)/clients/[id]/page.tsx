@@ -14,6 +14,7 @@ import { getClient, listContracts, timeline } from "@/lib/hq/sales";
 import { loadBooks } from "@/lib/hq/finance";
 import { finance } from "@/lib/hq/finance-model";
 import { invCalc, invStatus } from "@/lib/hq/invoice-model";
+import { CURRENCIES, asCur, money } from "@/lib/hq/money";
 
 export default function ClientPage(props: PageProps<"/savvy-hq/clients/[id]">) {
   return (
@@ -43,24 +44,28 @@ async function OneClient({ params }: { params: Promise<{ id: string }> }) {
       const f = finance(books);
       const line = f.bookedFor(f.thisMonth).find((l) => l.clientId === client.id);
       const fc = books.clients.find((x) => x.id === client.id);
+      const home = asCur(client.currency);
       clientMoney = {
         ledger,
-        ...f.clientMoney(client.id),
-        counting: line ? (line.skip ? "Skipped this month" : `Counting ${f.toNGN(line.fee, line.currency)?.toLocaleString("en-GB") ?? line.fee} a month as revenue`) : fc && Number(fc.fee) > 0 ? `Not counted: ${fc.status === "onboarding" ? "not active yet" : (fc.health || "good") !== "good" ? "not On track" : "not billed monthly"}` : "",
+        // One set of figures per account the client has used, their own currency first.
+        accounts: [home, ...CURRENCIES.filter((c) => c !== home)]
+          .map((c) => ({ cur: c, ...finance(books, c).clientMoney(client.id) }))
+          .filter((a) => a.cur === home || a.inAll || a.owed || a.out),
+        counting: line ? (line.skip ? "Skipped this month" : `Counting ${money(line.fee, line.currency)} a month as revenue`) : fc && Number(fc.fee) > 0 ? `Not counted: ${fc.status === "onboarding" ? "not active yet" : (fc.health || "good") !== "good" ? "not On track" : "not billed monthly"}` : "",
         invoices: books.invoices
           .filter((i) => i.clientId === client.id)
           .map((i) => ({ id: i.id, no: i.no, issueDate: i.issueDate, currency: i.currency, total: invCalc(i).total, balance: invCalc(i).balance, status: invStatus(i, books.today) })),
       };
     }
-    const money = seesMoney(user.roles);
+    const sees = seesMoney(user.roles);
     props = {
       // the fee and contract value stay on the server for roles that don't see money
-      client: money ? client : clientNoMoney(client),
+      client: sees ? client : clientNoMoney(client),
       w,
       tasks: tasks.filter((t) => t.clientId === client.id),
       timeline: entries,
-      contract: money || !contract ? contract : contractNoMoney(contract),
-      money,
+      contract: sees || !contract ? contract : contractNoMoney(contract),
+      money: sees,
       owner: isOwner(user.roles),
       canContracts,
       clientMoney,

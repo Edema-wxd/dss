@@ -514,6 +514,8 @@ const HQ = [
     notes text not null default '',
     ${extra}
   )`,
+  // Each currency is its own account, so an asset belongs to the account that paid for it.
+  `alter table hq_fin_assets add column if not exists currency text not null default 'NGN'`,
 
   // Phase 4: an income entry can say which retainer month it pays, so it isn't counted twice
   `alter table hq_fin_income add column if not exists period text not null default ''`,

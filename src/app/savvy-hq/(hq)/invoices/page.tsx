@@ -8,6 +8,7 @@ import { requireModule } from "@/lib/desk/auth";
 import { canUse } from "@/lib/hq/access";
 import { getFinSettings, listPayouts, listTalentBanks, loadBooks } from "@/lib/hq/finance";
 import { finance } from "@/lib/hq/finance-model";
+import { CURRENCIES, type CurTotals } from "@/lib/hq/money";
 import { listClientsFull, listContactsFull } from "@/lib/hq/sales";
 import { listTalents } from "@/lib/hq/talent";
 
@@ -38,7 +39,9 @@ async function Invoices({ searchParams }: { searchParams: PageProps<"/savvy-hq/i
       listContactsFull("talent"),
       listTalents(),
     ]);
-    const s = finance(books).finStats();
+    // each account on its own: one figure per currency, nothing converted
+    const per = CURRENCIES.map((c) => finance(books, c).finStats());
+    const each = (k: "cash" | "out"): CurTotals => per.filter((s) => s[k]).map((s) => [s.cur, s[k]]);
     props = {
       invoices: books.invoices,
       payouts,
@@ -47,12 +50,11 @@ async function Invoices({ searchParams }: { searchParams: PageProps<"/savvy-hq/i
       today: books.today,
       openId: typeof open === "string" ? open : undefined,
       stats: {
-        collected: s.cashNGN,
-        outstanding: s.outNGN,
-        open: s.open,
-        overdue: s.overdue,
+        collected: each("cash"),
+        outstanding: each("out"),
+        open: per.reduce((t, s) => t + s.open, 0),
+        overdue: per.reduce((t, s) => t + s.overdue, 0),
         payoutsDue: payouts.filter((p) => p.status !== "paid").length,
-        missing: s.missing,
       },
       sources: {
         clients: clients.map((c) => ({ id: c.id, name: c.name, contactName: c.contactName, email: c.email, phone: c.phone, currency: c.currency, fee: c.fee, service: c.service, billing: c.billing })),

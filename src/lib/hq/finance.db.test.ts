@@ -46,6 +46,17 @@ describe.skipIf(!usable)("finance and invoices in Postgres", () => {
     expect(f.cashAt("2026-11-30")).toBe(150000 - 30000 - 720000);
   });
 
+  it("keeps a dollar purchase in the dollar account, asset and all", async () => {
+    const mic = await fin.saveExpense(null, { date: "2026-11-06", amount: 240, currency: "USD", cat: "capital", description: "Mic", life: 24 }, ada.id);
+    expect(mic.addedAsset).toBe(true);
+    expect((await fin.listAssets()).find((a) => a.name === "Mic")).toMatchObject({ cost: 240, currency: "USD" });
+    const books = await fin.loadBooks({ ledger: true }, "2026-11-19");
+    expect(finance(books, "USD").plFor("2026-11").dep).toBe(10);
+    expect(finance(books).plFor("2026-11").dep).toBe(30000); // the naira camera only
+    await fin.deleteAsset((await fin.listAssets()).find((a) => a.name === "Mic")!.id);
+    await fin.deleteExpense(mic.id);
+  });
+
   it("files this month's retainers and adds them to earlier months", async () => {
     const changed = await fin.syncBooked("2026-11-19");
     expect(changed.sort()).toEqual(["2026-09", "2026-10", "2026-11"]);
@@ -111,5 +122,8 @@ describe.skipIf(!usable)("finance and invoices in Postgres", () => {
     await fin.patchFinSettings({ company: { name: "DSS", rc: "RC-1" }, terms: 14 }, ada.id);
     await fin.patchFinSettings({ company: { email: "a@example.test" } }, ada.id);
     expect(await fin.getFinSettings()).toMatchObject({ company: { name: "DSS", rc: "RC-1", email: "a@example.test" }, terms: 14 });
+    await fin.patchFinSettings({ accounts: { USD: { openingCash: 500, openingDate: "2026-11-01" } } }, ada.id);
+    await fin.patchFinSettings({ accounts: { GBP: { openingCash: 80 } } }, ada.id);
+    expect((await fin.getFinSettings()).accounts).toEqual({ USD: { openingCash: 500, openingDate: "2026-11-01" }, GBP: { openingCash: 80 } });
   });
 });

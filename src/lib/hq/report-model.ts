@@ -1,6 +1,6 @@
 import { canUse } from "./access";
 import { type Finance, OPEX, addMonth, catLabel, monthName, pctChange } from "./finance-model";
-import { money } from "./money";
+import { CUR_NAMES, byCur, money, moneyEach } from "./money";
 import { CLIENT_STATUS, COUNTED_TOUCHES, HEALTH, LIVE, SALES_STAGES, SOURCES, label } from "./sales-model";
 import { DEAL_STAGES } from "./talent-model";
 import { KPI_PERIODS, addDays, formatKpi } from "./work";
@@ -40,7 +40,7 @@ export type Slide =
   | { kind: "cover"; title: string; sub: string }
   | { kind: "close"; title: string; sub: string }
   | { kind: "stats"; title: string; items: StatItem[] }
-  | { kind: "cols"; title: string; labels: string[]; series: { name: string; color: string; values: number[] }[]; money: boolean }
+  | { kind: "cols"; title: string; labels: string[]; series: { name: string; color: string; values: number[] }[]; money: boolean; cur?: string }
   | { kind: "bars"; title: string; rows: BarRow[]; note?: string; max?: number }
   | { kind: "table"; title: string; head: string[]; rows: string[][]; bold?: number[] }
   | { kind: "notes"; title: string; blocks: { h: string; items: string[] }[] };
@@ -57,9 +57,10 @@ const GREEN = "#1E7A4C";
 export type ReportData = {
   today: string;
   monthlyGoal: number;
-  /** null without Finance access: money lines are left out */
+  /** The naira account; null without Finance access: money lines are left out */
   f: Finance | null;
-  toNGN: (a: number, cur?: string | null) => number | null;
+  /** The dollar and pound accounts, each on its own (empty without Finance access) */
+  others: Finance[];
   people: { id: number; name: string }[];
   tasks: { assigneeId: number | null; status: string; doneDay: string; due: string; clientId: string | null }[];
   contacts: { id: string; kind: string; name: string; company: string; stage: string; createdAt: string; wonAt: string; source: string; value: number | null; currency: string; nextDate: string; ownerId: number | null }[];
@@ -196,11 +197,18 @@ export function buildReport(type: RepType, m: string, d: ReportData): Report {
         { h: "Next month", items: next.length ? next : ["Keep the rhythm."] },
       ],
     });
-  const ngn = (v: number | null, cur: string) => d.toNGN(Number(v) || 0, cur) || 0;
+  /** Amounts added up per currency, never converted: "₦4.2M · $3.5K". */
+  const each = <T,>(xs: readonly T[], cur: (x: T) => string, amt: (x: T) => number | null) => moneyEach(byCur(xs, cur, amt), true);
   const first = (id: number | null) => (d.people.find((p) => p.id === id)?.name ?? "Someone").split(" ")[0];
 
-  if (type === "finance" && d.f) {
-    const f = d.f;
+  // The naira account in full, then each other account that had money in or out, on its own.
+  const accounts = d.f ? [d.f, ...d.others.filter((x) => [m, prevM].some((mm) => x.plFor(mm).rev || x.spendFor(mm).total || x.ownerFor(mm).bankIn || x.ownerFor(mm).bankOut))] : [];
+  if (type === "finance")
+    for (const f of accounts) {
+    const N = (v: number) => money(v, f.cur, true);
+    const ngn = f.cur === "NGN";
+    const of = ngn ? "" : ` (${CUR_NAMES[f.cur].toLowerCase()} account)`;
+    if (!ngn) slides.push({ kind: "cover", title: `${CUR_NAMES[f.cur]} account`, sub: `${M}, in ${f.cur}. Kept apart from naira and never converted.` });
     const c = f.plFor(m);
     const p = f.plFor(prevM);
     const tr = f.taxRateFor(m);
@@ -210,23 +218,24 @@ export function buildReport(type: RepType, m: string, d: ReportData): Report {
     const pls = months.map((x) => f.plFor(x));
     slides.push({
       kind: "stats",
-      title: "The month in numbers",
+      title: `The month in numbers${of}`,
       items: [
         { k: "Revenue", v: N(c.rev), s: delta(c.rev, p.rev) },
-        { k: "Running costs", v: N(c.opex), s: bt ? `${Math.round((c.opex / bt) * 100)}% of ${N(bt)} budget` : "no budget set" },
+        { k: "Running costs", v: N(c.opex), s: bt ? `${Math.round((c.opex / bt) * 100)}% of ${N(bt)} budget` : ngn ? "no budget set" : delta(c.opex, p.opex) },
         { k: "Net profit", v: N(c.op), s: c.margin !== null ? `${Math.round(c.margin)}% margin` : "-" },
         { k: "Tax to set aside", v: N((Math.max(0, c.op) * tr) / 100), s: `${tr}% of profit` },
       ],
     });
     slides.push({
       kind: "cols",
-      title: "Six months of money",
+      title: `Six months of money${of}`,
       labels: months.map((x) => monthName(x, true)),
       series: [
         { name: "Revenue", color: BLUE, values: pls.map((x) => x.rev) },
         { name: "Running costs", color: ORANGE, values: pls.map((x) => x.opex) },
       ],
       money: true,
+      cur: f.cur,
     });
     const cats = OPEX.map((k) => ({ label: catLabel(k), value: c.s.byCat[k] ?? 0, cap: Number(b[k]) || 0 }))
       .filter((x) => x.value || x.cap)
@@ -235,13 +244,13 @@ export function buildReport(type: RepType, m: string, d: ReportData): Report {
     if (cats.length)
       slides.push({
         kind: "bars",
-        title: "Where the money went",
+        title: `Where the money went${of}`,
         rows: cats.map((x) => ({ label: x.label, value: x.value, display: `${N(x.value)}${x.cap ? ` of ${N(x.cap)}` : ""}`, color: x.cap && x.value > x.cap ? RED : PINK })),
         note: "Bars show actual spend. Red means over budget.",
       });
     slides.push({
       kind: "table",
-      title: "Profit and loss",
+      title: `Profit and loss${of}`,
       head: ["", monthName(prevM, true), M],
       rows: [
         ["Client fees", N(p.r.services + p.r.retainers), N(c.r.services + c.r.retainers)],
@@ -267,7 +276,7 @@ export function buildReport(type: RepType, m: string, d: ReportData): Report {
         bt && c.opex <= bt ? "Running costs stayed inside budget." : "",
       ].filter(Boolean),
       [over.length ? `Over budget: ${over.join(", ")}.` : "", c.rev < p.rev ? `Revenue fell ${Math.abs(Math.round(pctChange(c.rev, p.rev) ?? 0))}% on last month.` : "", c.op < 0 ? "The month ran at a loss." : ""].filter(Boolean),
-      [nextBudget ? `Next month's budget is ${N(nextBudget)}.` : "Set next month's budget.", `Keep ${N((Math.max(0, c.op) * tr) / 100)} aside for tax. First return due ${longDate(f.taxPeriod().due)}.`],
+      [...(ngn ? [nextBudget ? `Next month's budget is ${N(nextBudget)}.` : "Set next month's budget."] : []), `Keep ${N((Math.max(0, c.op) * tr) / 100)} aside for tax. First return due ${longDate(f.taxPeriod().due)}.`],
     );
   }
 
@@ -354,7 +363,7 @@ export function buildReport(type: RepType, m: string, d: ReportData): Report {
     const won = sales.filter((c) => c.stage === "won" && inMonth(c.wonAt, m));
     const touches = d.touches.filter((a) => COUNTED_TOUCHES.includes(a.type) && inMonth(a.day, m)).length;
     const open = sales.filter((c) => !["won", "lost"].includes(c.stage));
-    const pipe = open.reduce((t, c) => t + ngn(c.value, c.currency), 0);
+    const pipe = each(open, (c) => c.currency, (c) => c.value);
     const who = (c: { company: string; name: string }) => c.company || c.name;
     slides.push({
       kind: "stats",
@@ -363,7 +372,7 @@ export function buildReport(type: RepType, m: string, d: ReportData): Report {
         { k: "New leads", v: String(nw.length), s: "added to the CRM" },
         { k: "Follow-ups", v: String(touches), s: "calls, messages, emails, meetings" },
         { k: "Clients won", v: String(won.length), s: won.map(who).slice(0, 3).join(", ") || "-" },
-        { k: "Open pipeline", v: N(pipe), s: `${open.length} prospects` },
+        { k: "Open pipeline", v: pipe, s: `${open.length} prospects` },
       ],
     });
     slides.push({
@@ -371,7 +380,7 @@ export function buildReport(type: RepType, m: string, d: ReportData): Report {
       title: "Pipeline by stage",
       rows: SALES_STAGES.filter(([k]) => k !== "lost").map(([k, l]) => {
         const xs = sales.filter((c) => c.stage === k);
-        return { label: l, value: xs.length, display: `${xs.length}${xs.length ? ` · ${N(xs.reduce((t, c) => t + ngn(c.value, c.currency), 0))}` : ""}`, color: k === "won" ? GREEN : BLUE };
+        return { label: l, value: xs.length, display: `${xs.length}${xs.length ? ` · ${each(xs, (c) => c.currency, (c) => c.value)}` : ""}`, color: k === "won" ? GREEN : BLUE };
       }),
     });
     const src = SOURCES.map((s) => ({ label: s, value: nw.filter((c) => c.source === s).length }))
@@ -384,14 +393,14 @@ export function buildReport(type: RepType, m: string, d: ReportData): Report {
 
   if (type === "clients") {
     const live = d.clients.filter((c) => LIVE.includes(c.status));
-    const rec = d.clients.filter((c) => LIVE.includes(c.status) && c.billing !== "project" && c.fee).reduce((t, c) => t + ngn(c.fee, c.currency), 0);
+    const rec = each(d.clients.filter((c) => LIVE.includes(c.status) && c.billing !== "project" && c.fee), (c) => c.currency, (c) => c.fee);
     const renew = live.filter((c) => c.endDate && c.endDate >= d.today && c.endDate <= addDays(d.today, 45));
     slides.push({
       kind: "stats",
       title: "The month in numbers",
       items: [
         { k: "Live clients", v: String(live.length), s: `${live.filter((c) => c.status === "onboarding").length} onboarding` },
-        { k: "Monthly retainers", v: N(rec), s: "signed recurring fees" },
+        { k: "Monthly retainers", v: rec, s: "signed recurring fees" },
         { k: "At risk", v: String(live.filter((c) => c.health === "risk").length), s: `${live.filter((c) => c.health === "watch").length} to watch` },
         { k: "Renewing soon", v: String(renew.length), s: "in the next 45 days" },
       ],
@@ -426,16 +435,16 @@ export function buildReport(type: RepType, m: string, d: ReportData): Report {
     const name = (id: string | null) => d.talents.find((t) => t.id === id)?.name ?? "Talent";
     const closed = d.deals.filter((x) => ["contracted", "delivering", "completed"].includes(x.stage) && inMonth(x.updatedAt, m));
     const live = d.deals.filter((x) => ["contracted", "delivering"].includes(x.stage));
-    const val = closed.reduce((t, x) => t + ngn(x.fee, x.currency), 0);
-    const comm = closed.reduce((t, x) => t + (ngn(x.fee, x.currency) * (Number(x.commissionPct) || 0)) / 100, 0);
+    const val = each(closed, (x) => x.currency, (x) => x.fee);
+    const comm = each(closed, (x) => x.currency, (x) => ((Number(x.fee) || 0) * (Number(x.commissionPct) || 0)) / 100);
     slides.push({
       kind: "stats",
       title: "The month in numbers",
       items: [
         { k: "Deals live", v: String(live.length), s: "contracted or delivering" },
         { k: "Deals moved forward", v: String(closed.length), s: "this month" },
-        { k: "Deal value", v: N(val), s: "of deals moved forward" },
-        { k: "DSS commission", v: N(comm), s: "on those deals" },
+        { k: "Deal value", v: val, s: "of deals moved forward" },
+        { k: "DSS commission", v: comm, s: "on those deals" },
       ],
     });
     slides.push({
@@ -443,7 +452,7 @@ export function buildReport(type: RepType, m: string, d: ReportData): Report {
       title: "Deals by talent",
       rows: d.talents.map((t) => {
         const xs = d.deals.filter((x) => x.talentId === t.id && x.stage !== "lost");
-        return { label: t.name, value: xs.length, display: `${xs.length} deals · ${N(xs.reduce((s, x) => s + ngn(x.fee, x.currency), 0))}`, color: ORANGE };
+        return { label: t.name, value: xs.length, display: `${xs.length} deals · ${each(xs, (x) => x.currency, (x) => x.fee)}`, color: ORANGE };
       }),
     });
     const talentContacts = new Set(d.contacts.filter((c) => c.kind === "talent").map((c) => c.id));

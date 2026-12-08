@@ -28,7 +28,8 @@ import {
   stageTone,
   totalFollowers,
 } from "@/lib/hq/talent-model";
-import { compactNaira } from "@/lib/hq/work";
+import { byCur } from "@/lib/hq/money";
+import { compactEach } from "@/lib/hq/work";
 import { cn } from "@/lib/utils";
 import { Timeline, healthTone } from "./clients";
 import { Avatar, Bar, Dialog, DueChip, EmptyNote, Pill, useRun } from "./kit";
@@ -111,7 +112,7 @@ export function TalentRoster(p: Common) {
         <div className="flex gap-3 overflow-x-auto pb-2">
           {DEAL_STAGES.map(([k, l]) => {
             const items = p.deals.filter((d) => d.stage === k);
-            const total = items.reduce((s, d) => s + (d.currency === "NGN" ? (d.fee ?? d.proposed ?? 0) : 0), 0);
+            const totals = byCur(items, (d) => d.currency, (d) => d.fee ?? d.proposed);
             return (
               <section
                 key={k}
@@ -123,9 +124,13 @@ export function TalentRoster(p: Common) {
                 }}
                 className="grid w-[230px] flex-none content-start gap-2 rounded-[20px] bg-paper/70 p-2.5"
               >
-                <h2 className="flex items-center gap-2 px-1 text-sm font-bold">
+                <h2 className="flex min-w-0 items-center gap-2 px-1 text-sm font-bold">
                   {l} <Pill>{items.length}</Pill>
-                  {p.money && total > 0 && <span className="ml-auto text-xs font-normal text-slate">{compactNaira(total)}</span>}
+                  {p.money && totals.length > 0 && (
+                    <span title={compactEach(totals)} className="ml-auto min-w-0 truncate text-xs font-normal text-slate">
+                      {compactEach(totals)}
+                    </span>
+                  )}
                 </h2>
                 {items.map((d) => (
                   <article key={d.id} draggable onDragStart={() => setDragId(d.id)} onDragEnd={() => setDragId(null)} className="cursor-grab rounded-2xl border-2 border-ink/15 bg-white p-3 hover:border-ink">
@@ -599,7 +604,7 @@ export function TalentProfile(p: Common & { t: Talent; bank?: TalentBank | null 
   const deals = p.deals.filter((d) => d.talentId === t.id);
   const open = deals.filter((d) => OPEN_STAGES.includes(d.stage));
   const won = deals.filter((d) => WON_STAGES.includes(d.stage));
-  const ngn = (x: Deal, k: "fee" | "received" | "proposed") => (x.currency === "NGN" ? (x[k] ?? 0) : 0);
+  const each = (list: Deal[], amt: (d: Deal) => number | null) => compactEach(byCur(list, (d) => d.currency, amt));
   const fname = first(t.name);
   const copyRates = async () => {
     try {
@@ -637,8 +642,8 @@ export function TalentProfile(p: Common & { t: Talent; bank?: TalentBank | null 
           ["Followers", totalFollowers(t.socials) ? compact(totalFollowers(t.socials)) : "-", `${t.socials.length} account${t.socials.length === 1 ? "" : "s"}`],
           ...(money
             ? [
-                ["Secured", compactNaira(won.reduce((s, d) => s + ngn(d, "fee"), 0)), `${won.length} deal${won.length === 1 ? "" : "s"} won`],
-                ["Received", compactNaira(deals.reduce((s, d) => s + ngn(d, "received"), 0)), `${compactNaira(open.reduce((s, d) => s + (d.currency === "NGN" ? (d.proposed ?? d.fee ?? 0) : 0), 0))} on the table`],
+                ["Secured", each(won, (d) => d.fee), `${won.length} deal${won.length === 1 ? "" : "s"} won`],
+                ["Received", each(deals, (d) => d.received), `${each(open, (d) => d.proposed ?? d.fee)} on the table`],
               ]
             : [["Deals won", won.length, "contracted to completed"]]),
         ].map(([l, v, s]) => (
@@ -697,7 +702,7 @@ function Tracker({ t, deals, contacts, w, money, onOpen, onAdd }: Common & { t: 
     .filter(filters.find(([k]) => k === filter)![2])
     .sort((a, b) => DEAL_STAGES.findIndex(([k]) => k === b.stage) - DEAL_STAGES.findIndex(([k]) => k === a.stage) || (a.nextDate || "9999").localeCompare(b.nextDate || "9999"));
   const tagged = contacts.filter((c) => c.talentIds.includes(t.id) && !deals.some((d) => d.contactId === c.id));
-  const sum = (k: "proposed" | "fee" | "received") => rows.reduce((s, d) => s + (d.currency === "NGN" ? (d[k] ?? 0) : 0), 0);
+  const sum = (k: "proposed" | "fee" | "received") => compactEach(byCur(rows, (d) => d.currency, (d) => d[k]));
   return (
     <>
       <div className="mb-3 flex flex-wrap items-center gap-1.5">
@@ -776,11 +781,11 @@ function Tracker({ t, deals, contacts, w, money, onOpen, onAdd }: Common & { t: 
               {money && rows.length > 1 && (
                 <tr className="bg-paper/60 font-semibold">
                   <td className="px-3 py-2" colSpan={5}>
-                    Total (in naira)
+                    Total
                   </td>
-                  <td className="px-3 py-2">{compactNaira(sum("proposed"))}</td>
-                  <td className="px-3 py-2">{compactNaira(sum("fee"))}</td>
-                  <td className="px-3 py-2">{compactNaira(sum("received"))}</td>
+                  <td className="px-3 py-2">{sum("proposed")}</td>
+                  <td className="px-3 py-2">{sum("fee")}</td>
+                  <td className="px-3 py-2">{sum("received")}</td>
                   <td colSpan={2} />
                 </tr>
               )}

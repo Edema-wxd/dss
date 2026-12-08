@@ -38,18 +38,14 @@ export async function loadReportData(withMoney: boolean, today = lagosToday()): 
     listAds(),
     listWeb(),
   ]);
-  const f = withMoney ? finance(books) : null;
-  const fx = general.fx ?? {};
-  const toNGN = (a: number, cur?: string | null) => {
-    if (!cur || cur === "NGN") return Number(a) || 0;
-    const r = Number(fx[cur as keyof typeof fx]);
-    return r ? (Number(a) || 0) * r : null;
-  };
+  // Each account on its own: naira first, then dollars and pounds. Nothing is converted.
+  const f = withMoney ? finance(books, "NGN") : null;
+  const others = withMoney ? (["USD", "GBP"] as const).map((c) => finance(books, c)) : [];
   return {
     today,
     monthlyGoal: Number(general.monthlyGoal) || 20000000,
     f,
-    toNGN,
+    others,
     people: people.filter((p) => p.active).map((p) => ({ id: p.id, name: p.name })),
     tasks: tasks.map((t) => ({ assigneeId: t.assigneeId, status: t.status, doneDay: t.doneDay, due: t.due, clientId: t.clientId })),
     contacts: contacts.map((c) => ({ id: c.id, kind: c.kind, name: c.name, company: c.company, stage: c.stage, createdAt: c.createdAt, wonAt: c.wonAt, source: c.source, value: c.value, currency: c.currency, nextDate: c.nextDate, ownerId: c.ownerId })),

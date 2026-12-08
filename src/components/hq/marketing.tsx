@@ -41,9 +41,10 @@ import {
   rangeWindow,
   shiftMonth,
 } from "@/lib/hq/marketing-model";
-import { type AdRatios, adRatios } from "@/lib/hq/money-filter";
+import { CURRENCIES, type Cur, byCur } from "@/lib/hq/money";
+import { type AdRatios, adRatios, roasByCur } from "@/lib/hq/money-filter";
 import { label } from "@/lib/hq/sales-model";
-import { addDays, compactNaira, relDay } from "@/lib/hq/work";
+import { addDays, compactEach, relDay } from "@/lib/hq/work";
 import { cn } from "@/lib/utils";
 import { TrendChart } from "./charts";
 import { Bar, Dialog, EmptyNote, Pill, useRun } from "./kit";
@@ -803,19 +804,27 @@ function PostForm({ p, pillars, w, onDone }: { p: Partial<Post>; pillars: string
 
 /* ── Ads ─────────────────────────────────────────────────────────────── */
 
-export function AdsView({ ads, clients, money, fin, roasAll }: { ads: AdRow[]; clients: { id: string; name: string }[]; money: boolean; fin: boolean; roasAll?: number | null }) {
+export function AdsView({ ads, clients, money, fin, roasAll }: { ads: AdRow[]; clients: { id: string; name: string }[]; money: boolean; fin: boolean; roasAll?: [Cur, number][] | null }) {
   const [editing, setEditing] = useState<Partial<Ad> | null>(null);
-  const ngn = ads.filter((a) => a.status !== "planned" && a.currency === "NGN");
-  const t = ngn.reduce((s, a) => ({ spend: s.spend + (a.spend ?? 0), leads: s.leads + (a.leads ?? 0), clicks: s.clicks + (a.clicks ?? 0), imp: s.imp + (a.impressions ?? 0), rev: s.rev + (a.revenue ?? 0) }), { spend: 0, leads: 0, clicks: 0, imp: 0, rev: 0 });
-  // the amounts aren't here for someone who doesn't see money: the server sends the ratio instead
-  const roasTotal = money ? (t.spend ? Math.round((t.rev / t.spend) * 10) / 10 : null) : (roasAll ?? null);
+  const running = ads.filter((a) => a.status !== "planned");
+  const sum = (list: AdRow[], k: "spend" | "leads" | "clicks" | "impressions") => list.reduce((s, a) => s + (a[k] ?? 0), 0);
+  const t = { leads: sum(running, "leads"), clicks: sum(running, "clicks"), imp: sum(running, "impressions") };
+  // spend, revenue and cost per result stay inside each currency: one figure per currency, never a mix
+  const groups = CURRENCIES.map((c) => [c, running.filter((a) => (a.currency || "NGN") === c)] as const);
+  const costPer = (k: "leads" | "clicks") => compactEach(groups.flatMap(([c, list]): [Cur, number][] => (sum(list, k) && sum(list, "spend") ? [[c, sum(list, "spend") / sum(list, k)]] : [])));
+  const spend = byCur(running, (a) => a.currency, (a) => a.spend);
+  const rev = byCur(running, (a) => a.currency, (a) => a.revenue);
+  // the amounts aren't here for someone who doesn't see money: the server sends the ratios instead
+  const roas = money ? roasByCur(running) : (roasAll ?? []);
+  const roasText = roas.length === 1 ? `${roas[0][1]}x` : roas.length ? roas.map(([c, r]) => `${c} ${r}x`).join(" · ") : "-";
+  const liveCount = ads.filter((a) => a.status === "live").length;
   return (
     <>
       <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Stat l="Ad spend" v={money ? compactNaira(t.spend) : "-"} s={`${ads.filter((a) => a.status === "live").length} live campaign${ads.filter((a) => a.status === "live").length === 1 ? "" : "s"}`} />
-        <Stat l="Leads from ads" v={t.leads} s={t.leads && money ? `${compactNaira(t.spend / t.leads)} per lead` : "no leads logged yet"} />
-        <Stat l="Click-through rate" v={t.imp ? pct((t.clicks / t.imp) * 100) : "-"} s={t.clicks && money ? `${compactNaira(t.spend / t.clicks)} per click` : undefined} />
-        <Stat l="Return on ad spend" v={roasTotal !== null ? `${roasTotal}x` : "-"} s={t.rev && money ? `${compactNaira(t.rev)} revenue tracked` : "add revenue won from ads"} />
+        <Stat l="Ad spend" v={money ? compactEach(spend) : "-"} s={`${liveCount} live campaign${liveCount === 1 ? "" : "s"}`} />
+        <Stat l="Leads from ads" v={t.leads} s={t.leads && money ? `${costPer("leads")} per lead` : "no leads logged yet"} />
+        <Stat l="Click-through rate" v={t.imp ? pct((t.clicks / t.imp) * 100) : "-"} s={t.clicks && money ? `${costPer("clicks")} per click` : undefined} />
+        <Stat l="Return on ad spend" v={roasText} s={rev.length && money ? `${compactEach(rev)} revenue tracked` : "add revenue won from ads"} />
       </div>
       <div className="mb-3 flex justify-end">
         <button type="button" onClick={() => setEditing({ status: "planned", platform: "instagram", objective: "Leads", currency: "NGN" })} className={cn(btn.base, btn.primary)}>
@@ -950,7 +959,7 @@ function AdForm({ a, clients, fin, money, onDone }: { a: Partial<Ad>; clients: {
       </Field>
       <Field label="Currency">
         <select className={fieldClass} {...bind("currency")}>
-          {["NGN", "USD", "GBP", "EUR", "CAD"].map((c) => (
+          {CURRENCIES.map((c) => (
             <option key={c}>{c}</option>
           ))}
         </select>

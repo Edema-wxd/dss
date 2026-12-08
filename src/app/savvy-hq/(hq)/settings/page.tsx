@@ -28,8 +28,9 @@ async function Settings() {
   try {
     const user = await requireModule("settings");
     const invoices = canUse(user.roles, "invoices");
+    const finance = canUse(user.roles, "finance");
     const owner = isOwner(user.roles);
-    const [people, general, fin, sheetSync] = await Promise.all([listPeople(), getGeneral(), invoices ? getFinSettings() : null, owner ? lastSheetSync() : null]);
+    const [people, general, fin, sheetSync] = await Promise.all([listPeople(), getGeneral(), invoices || finance ? getFinSettings() : null, owner ? lastSheetSync() : null]);
     const me = people.find((p) => p.id === user.id)!;
     const last = general.lastBackup ? Date.parse(general.lastBackup) : NaN;
     props = {
@@ -43,7 +44,8 @@ async function Settings() {
       // eslint-disable-next-line react-hooks/purity -- a server render reads the clock once, on purpose
       backupDays: Number.isNaN(last) ? null : Math.floor((Date.now() - last) / 864e5),
       // only what prints on invoices; the books' own settings stay in Finance
-      invoice: fin ? { company: fin.company, banks: fin.banks, paystack: fin.paystack, terms: fin.terms, vatRate: fin.vatRate, vatDefault: fin.vatDefault, footer: fin.footer, whtText: fin.whtText } : null,
+      openings: fin && finance ? { openingCash: fin.openingCash, openingDate: fin.openingDate, accounts: fin.accounts } : null,
+      invoice: fin && invoices ? { company: fin.company, banks: fin.banks, paystack: fin.paystack, terms: fin.terms, vatRate: fin.vatRate, vatDefault: fin.vatDefault, footer: fin.footer, whtText: fin.whtText } : null,
     };
   } catch (e) {
     if (e instanceof NotConfiguredError) return <DeskSetupNotice />;

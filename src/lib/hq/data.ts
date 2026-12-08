@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { db } from "../desk/db";
 import { cleanRoles, type Role } from "./access";
 import { kpiPercent, lagosToday, periodKey, periodStart } from "./work";
+import { byCur } from "./money";
 
 // Reading and writing HQ's day-to-day work: people, tasks, standups, KPIs, procedures and
 // settings, plus the read-only client and CRM figures Today and the Command centre show.
@@ -89,9 +90,13 @@ export async function listContacts(): Promise<ContactLite[]> {
   return rows.map((r) => ({ ...r, value: num(r.value) })) as ContactLite[];
 }
 
+/** Deals from negotiating to delivering: how many, and their fees added up per currency. */
 export async function liveDeals() {
-  const rows = await (await db()).query(`select count(*)::int as n, coalesce(sum(fee), 0)::float as fees from hq_deals where stage in ('negotiating', 'contracted', 'delivering')`);
-  return { count: Number(rows[0].n), fees: Number(rows[0].fees) };
+  const rows = await (await db()).query(
+    `select coalesce(nullif(currency, ''), 'NGN') as currency, count(*)::int as n, coalesce(sum(fee), 0)::float as fees
+     from hq_deals where stage in ('negotiating', 'contracted', 'delivering') group by 1`,
+  );
+  return { count: rows.reduce((t, r) => t + Number(r.n), 0), fees: byCur(rows, (r) => String(r.currency), (r) => Number(r.fees)) };
 }
 
 /* ── Tasks ───────────────────────────────────────────────────────────── */
@@ -422,7 +427,6 @@ export type GeneralSettings = {
   monthlyGoal?: number;
   dataFeed?: string;
   studioDesk?: string;
-  fx?: Partial<Record<"USD" | "GBP" | "EUR" | "CAD", number>>;
   workday?: Partial<Workday>;
   lastBackup?: string;
   mktPillars?: string[];
@@ -436,11 +440,10 @@ export async function getGeneral(): Promise<GeneralSettings> {
   return (rows[0]?.value as GeneralSettings) ?? {};
 }
 
-/** Merges into settings/general, one level deep for fx and workday. */
+/** Merges into settings/general, one level deep for workday. */
 export async function patchGeneral(patch: GeneralSettings, by: number) {
   const cur = await getGeneral();
   const next: GeneralSettings = { ...cur, ...patch };
-  if (patch.fx) next.fx = { ...cur.fx, ...patch.fx };
   if (patch.workday) next.workday = { ...cur.workday, ...patch.workday };
   await (await db()).query(
     `insert into hq_settings (key, value, updated_by) values ('general', $1::jsonb, $2)

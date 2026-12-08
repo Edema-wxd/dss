@@ -44,18 +44,12 @@ export async function saveGoals(input: Record<string, unknown>): Promise<ActionR
   const start = text(input.start, 5);
   const end = text(input.end, 5);
   if ((start && !TIME.test(start)) || (end && !TIME.test(end))) return fail("Use 24-hour times like 09:00.");
-  const fx: data.GeneralSettings["fx"] = {};
-  for (const c of ["USD", "GBP", "EUR", "CAD"] as const) {
-    const v = numIn(input[`fx${c}`], 0, 1e7);
-    if (v !== undefined) fx[c] = v;
-  }
   const link = text(input.studioDesk, 500);
   if (link && !/^https:\/\//.test(link)) return fail("The Studio Desk link must start with https://");
   await data.patchGeneral(
     {
       monthlyGoal: numIn(input.monthlyGoal, 0, 1e13),
       annualGoal: numIn(input.annualGoal, 0, 1e14),
-      fx,
       studioDesk: link,
       workday: {
         ...(start ? { start } : {}),
@@ -67,7 +61,7 @@ export async function saveGoals(input: Record<string, unknown>): Promise<ActionR
     },
     user.id,
   );
-  await store.audit({ actor: user.name, actorEmail: user.email, action: "settings.hq", target: "settings/general", summary: "Changed the goals, exchange rates or working hours", changes: null });
+  await store.audit({ actor: user.name, actorEmail: user.email, action: "settings.hq", target: "settings/general", summary: "Changed the goals or working hours", changes: null });
   refresh();
   return { ok: true, message: "Saved." };
 }

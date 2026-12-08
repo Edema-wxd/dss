@@ -21,7 +21,8 @@ import type { Task } from "@/lib/hq/data";
 import { INV_STATUS, type InvStatus } from "@/lib/hq/invoice-model";
 import type { Client, TimelineEntry } from "@/lib/hq/sales";
 import { CLIENT_STATUS, CURRENCIES, HEALTH, LIVE, ONB_STATUS, SERVICES, contractState, label, stepDone } from "@/lib/hq/sales-model";
-import { addDays, compactNaira, relDay, sortTasks } from "@/lib/hq/work";
+import { CUR_NAMES, type Cur, asCur, byCur, money as moneyFmt } from "@/lib/hq/money";
+import { addDays, compactEach, compactNaira, relDay, sortTasks } from "@/lib/hq/work";
 import { cn } from "@/lib/utils";
 import { Avatar, Bar, Dialog, DueChip, EmptyNote, Pill, type Tone, useRun } from "./kit";
 import { TaskEditor, TaskRow, type WorkProps } from "./tasks";
@@ -48,7 +49,7 @@ export function ClientsView({ clients, tasks, w, money: seesMoney, owner, templa
   ];
   const shown = clients.filter(groups.find(([k]) => k === filter)![2]);
   const live = clients.filter((c) => LIVE.includes(c.status));
-  const mrr = live.filter((c) => c.billing === "monthly" && c.currency === "NGN").reduce((s, c) => s + (c.fee ?? 0), 0);
+  const mrr = byCur(live.filter((c) => c.billing === "monthly"), (c) => c.currency, (c) => c.fee);
   const nameOf = (id: number | null) => w.people.find((p) => p.id === id)?.name ?? "";
 
   return (
@@ -56,7 +57,7 @@ export function ClientsView({ clients, tasks, w, money: seesMoney, owner, templa
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <p className="mr-auto text-sm text-slate">
           {live.length} live engagement{live.length === 1 ? "" : "s"}
-          {seesMoney && mrr > 0 ? `, ${compactNaira(mrr)} a month in naira retainers` : ""}
+          {seesMoney && mrr.length ? `, ${compactEach(mrr)} a month in ${mrr.length === 1 && mrr[0][0] === "NGN" ? "naira " : ""}retainers` : ""}
         </p>
         {owner && <Button onClick={() => setEditingTemplate(true)}>Onboarding template</Button>}
         <button type="button" onClick={() => setAdding(true)} className={cn(btn.base, btn.primary)}>
@@ -287,14 +288,12 @@ type DetailProps = {
   clientMoney?: ClientMoney | null;
 };
 
+/** One account's figures for a client: money in that currency only, never converted. */
+export type ClientAccountMoney = { cur: Cur; inAll: number; inMonth: number; out: number; owed: number; profit: number; margin: number | null };
 export type ClientMoney = {
   ledger: boolean;
-  inAll: number;
-  inMonth: number;
-  out: number;
-  owed: number;
-  profit: number;
-  margin: number | null;
+  /** The client's own currency first, then any other account they've used. */
+  accounts: ClientAccountMoney[];
   counting: string;
   invoices: { id: string; no: string; issueDate: string; currency: string; total: number; balance: number; status: InvStatus }[];
 };
@@ -609,23 +608,31 @@ function OnboardingTab({ client: c, owner, w, doneIds }: DetailProps & { doneIds
 
 /** What the client has paid, cost and still owes. Invoices access; in, out and profit need Finance. */
 function MoneyTab({ m }: { m: ClientMoney }) {
-  const n = (v: number) => `₦${Math.round(v).toLocaleString("en-GB")}`;
+  const overdue = (cur: string) => m.invoices.filter((i) => i.status === "overdue" && asCur(i.currency) === cur).length;
   return (
     <div className="grid gap-4">
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {[
-          ["Paid in total", n(m.inAll), m.counting],
-          ["Paid this month", n(m.inMonth), ""],
-          ["Still owed", n(m.owed), m.invoices.filter((i) => i.status === "overdue").length ? `${m.invoices.filter((i) => i.status === "overdue").length} overdue` : ""],
-          ...(m.ledger ? [["Profit from this client", n(m.profit), `${n(m.out)} spent on them${m.margin === null ? "" : ` · ${Math.round(m.margin)}% margin`}`]] : []),
-        ].map(([l, v, s]) => (
-          <div key={l} className="grid content-start gap-1 rounded-[20px] border-2 border-ink bg-white p-4">
-            <span className="text-xs font-bold tracking-[0.06em] text-slate uppercase">{l}</span>
-            <b className="font-display text-2xl tabular-nums">{v}</b>
-            {s && <span className="text-sm text-slate">{s}</span>}
-          </div>
-        ))}
-      </div>
+      {m.accounts.map((a, k) => {
+        const n = (v: number) => moneyFmt(v, a.cur);
+        return (
+          <section key={a.cur} className="grid gap-2">
+            {m.accounts.length > 1 && <h3 className="text-sm font-bold text-slate">{CUR_NAMES[a.cur]} account ({a.cur})</h3>}
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {[
+                ["Paid in total", n(a.inAll), k === 0 ? m.counting : ""],
+                ["Paid this month", n(a.inMonth), ""],
+                ["Still owed", n(a.owed), overdue(a.cur) ? `${overdue(a.cur)} overdue` : ""],
+                ...(m.ledger ? [["Profit from this client", n(a.profit), `${n(a.out)} spent on them${a.margin === null ? "" : ` · ${Math.round(a.margin)}% margin`}`]] : []),
+              ].map(([l, v, s]) => (
+                <div key={l} className="grid content-start gap-1 rounded-[20px] border-2 border-ink bg-white p-4">
+                  <span className="text-xs font-bold tracking-[0.06em] text-slate uppercase">{l}</span>
+                  <b className="font-display text-2xl tabular-nums">{v}</b>
+                  {s && <span className="text-sm text-slate">{s}</span>}
+                </div>
+              ))}
+            </div>
+          </section>
+        );
+      })}
       <Panel>
         <div className="mb-2 flex items-center gap-2">
           <b className="flex-1">Invoices</b>
@@ -641,7 +648,7 @@ function MoneyTab({ m }: { m: ClientMoney }) {
                   <span className="font-mono text-xs text-slate">{i.no}</span>
                   <Pill tone={INV_STATUS[i.status][1]}>{INV_STATUS[i.status][0]}</Pill>
                   <span className="flex-1 text-slate">{i.issueDate}</span>
-                  <b className="tabular-nums">{i.currency === "NGN" ? n(i.total) : `${i.currency} ${i.total.toLocaleString("en-GB")}`}</b>
+                  <b className="tabular-nums">{moneyFmt(i.total, i.currency)}</b>
                 </Link>
               </li>
             ))}

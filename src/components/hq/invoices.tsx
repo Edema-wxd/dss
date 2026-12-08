@@ -29,7 +29,7 @@ import {
   invStatus,
   nextInvNo,
 } from "@/lib/hq/invoice-model";
-import { money } from "@/lib/hq/money";
+import { CURRENCIES, type CurTotals, money, moneyEach } from "@/lib/hq/money";
 import { addDays, longDate } from "@/lib/hq/work";
 import { cn } from "@/lib/utils";
 import { InvoicePaper } from "./invoice-paper";
@@ -48,7 +48,7 @@ export type InvoicesProps = {
   settings: InvoiceSettings;
   sources: BillSource;
   banks: Record<string, TalentBank>;
-  stats: { collected: number; outstanding: number; open: number; overdue: number; payoutsDue: number; missing: boolean };
+  stats: { collected: CurTotals; outstanding: CurTotals; open: number; overdue: number; payoutsDue: number };
   today: string;
   openId?: string;
 };
@@ -120,8 +120,8 @@ export function InvoicesView(p: InvoicesProps) {
         </div>
       )}
       <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Stat l="Collected this month" v={money(p.stats.collected, "NGN", true)} s="DSS revenue, talent commission only" />
-        <Stat l="Outstanding" v={money(p.stats.outstanding, "NGN", true)} s={`${p.stats.open} invoice${p.stats.open === 1 ? "" : "s"} open${p.stats.missing ? " · set FX rates" : ""}`} />
+        <Stat l="Collected this month" v={moneyEach(p.stats.collected, true)} s="DSS revenue, talent commission only" />
+        <Stat l="Outstanding" v={moneyEach(p.stats.outstanding, true)} s={`${p.stats.open} invoice${p.stats.open === 1 ? "" : "s"} open`} />
         <Stat l="Overdue" v={p.stats.overdue} s={p.stats.overdue ? "chase today" : "nothing late"} />
         <Stat l="Talent payouts due" v={p.stats.payoutsDue} s="after brands pay DSS" />
       </div>
@@ -476,7 +476,7 @@ function Editor({ inv, p, onDone, onPay }: { inv: Invoice; p: InvoicesProps; onD
         </Field>
         <Field label="Currency">
           <select className={fieldClass} value={i.currency} onChange={(e) => setI((x) => ({ ...x, currency: e.target.value, bankId: "" }))}>
-            {["NGN", "USD", "GBP", "EUR", "CAD"].map((x) => (
+            {CURRENCIES.map((x) => (
               <option key={x}>{x}</option>
             ))}
           </select>
