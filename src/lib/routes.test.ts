@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { loginFor, movedFrom, safeNext } from "./routes";
+import { isHqHost, loginFor, movedFrom, onHqHost, safeNext } from "./routes";
 
 describe("HQ and the Session Desk", () => {
   it("moves old /admin addresses to their new home", () => {
@@ -25,5 +25,20 @@ describe("HQ and the Session Desk", () => {
     expect(safeNext("//example.test")).toBe("/savvy-hq");
     expect(safeNext("/savvy-hq//example.test")).toBe("/savvy-hq");
     expect(safeNext(null)).toBe("/savvy-hq");
+  });
+
+  it("opens HQ on its own address, leaving full paths and files alone", () => {
+    expect(isHqHost("savvyhq.digitalsavvystudios.com")).toBe(true);
+    expect(isHqHost("savvyhq.localhost:3000")).toBe(true);
+    expect(isHqHost("www.digitalsavvystudios.com")).toBe(false);
+    expect(isHqHost(null)).toBe(false);
+    expect(onHqHost("/")).toBe("/savvy-hq");
+    expect(onHqHost("/crm")).toBe("/savvy-hq/crm");
+    expect(onHqHost("/login")).toBe("/savvy-hq/login");
+    expect(onHqHost("/savvy-hq/finance")).toBe("/savvy-hq/finance");
+    expect(onHqHost("/session-desk")).toBe("/session-desk");
+    expect(onHqHost("/api/cron/notifications")).toBe("/api/cron/notifications");
+    expect(onHqHost("/savvy-hq-sw.js")).toBe("/savvy-hq-sw.js");
+    expect(onHqHost("/hq.webmanifest")).toBe("/hq.webmanifest");
   });
 });

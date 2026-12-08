@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { HQ, loginFor, movedFrom } from "@/lib/routes";
+import { HQ, isAreaPath, isHqHost, loginFor, movedFrom, onHqHost } from "@/lib/routes";
 
 // Two signed-in areas share one account and one session cookie:
 //   /savvy-hq      DSS HQ
@@ -10,6 +10,9 @@ import { HQ, loginFor, movedFrom } from "@/lib/routes";
 // their own signed permission instead.
 //
 // The old /admin addresses (bookmarks, and links in emails already sent) move to their new home.
+//
+// HQ also has its own address, savvyhq.digitalsavvystudios.com, where "/" opens HQ and the public
+// website isn't served: there, page paths are quietly rewritten into /savvy-hq (see onHqHost).
 
 export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
@@ -19,11 +22,25 @@ export function proxy(request: NextRequest) {
     return NextResponse.redirect(to, 308);
   }
 
-  const login = loginFor(pathname);
-  if (pathname === login || pathname.startsWith(`${HQ}/act/`) || request.cookies.has("dss_desk")) return NextResponse.next();
-  return NextResponse.redirect(new URL(login, request.url));
+  const path = isHqHost(request.headers.get("host")) ? onHqHost(pathname) : pathname;
+  if (!isAreaPath(path)) return NextResponse.next();
+
+  const login = loginFor(path);
+  if (path !== login && !path.startsWith(`${HQ}/act/`) && !request.cookies.has("dss_desk")) {
+    return NextResponse.redirect(new URL(login, request.url));
+  }
+  return path === pathname ? NextResponse.next() : NextResponse.rewrite(new URL(path + search, request.url));
 }
 
 export const config = {
-  matcher: ["/admin", "/admin/:path*", "/savvy-hq", "/savvy-hq/:path*", "/session-desk", "/session-desk/:path*"],
+  matcher: [
+    "/admin",
+    "/admin/:path*",
+    "/savvy-hq",
+    "/savvy-hq/:path*",
+    "/session-desk",
+    "/session-desk/:path*",
+    // every page on HQ's own address, but not Next's built files
+    { source: "/((?!_next/static|_next/image).*)", has: [{ type: "host", value: "savvyhq\\..*" }] },
+  ],
 };
