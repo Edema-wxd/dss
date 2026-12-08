@@ -9,21 +9,22 @@ import { requireModule } from "@/lib/desk/auth";
 import { canUse } from "@/lib/hq/access";
 import { getGeneral } from "@/lib/hq/data";
 import { loadBooks, syncBooked } from "@/lib/hq/finance";
+import { asCur } from "@/lib/hq/money";
 
-export default function FinancePage() {
+export default function FinancePage({ searchParams }: PageProps<"/savvy-hq/finance">) {
   return (
     <main className="mx-auto max-w-[1400px] px-4 pt-6 pb-20 lg:px-8 lg:pt-8">
       <PageHeader title="Money, clearly." lead="Budget, spend, profit, projections and tax for Digital Savvy Studios.">
         <ReportSlot type="finance" />
       </PageHeader>
       <Suspense fallback={<p className="p-10 text-center text-slate">Loading Finance…</p>}>
-        <Finance />
+        <Finance searchParams={searchParams} />
       </Suspense>
     </main>
   );
 }
 
-async function Finance() {
+async function Finance({ searchParams }: Pick<PageProps<"/savvy-hq/finance">, "searchParams">) {
   let props;
   try {
     const user = await requireModule("finance");
@@ -35,7 +36,9 @@ async function Finance() {
       getGeneral(),
       (await db()).query(`select id, name from hq_clients order by name`) as Promise<{ id: string; name: string }[]>,
     ]);
-    props = { books, clients, goal: Number(general.monthlyGoal) || 20000000, canInvoices: canUse(user.roles, "invoices") };
+    // Opens on the naira account unless the address asks for another (?cur=USD).
+    const cur = asCur((await searchParams).cur);
+    props = { books, cur, clients, goal: Number(general.monthlyGoal) || 20000000, canInvoices: canUse(user.roles, "invoices") };
   } catch (e) {
     if (e instanceof NotConfiguredError) return <DeskSetupNotice />;
     throw e;

@@ -5,6 +5,7 @@ import type { ActionResult } from "@/app/savvy-hq/actions";
 import { requireModule } from "@/lib/desk/auth";
 import * as fin from "@/lib/hq/finance";
 import { ACCTS, CURRENCIES, EXP_CATS, EXP_METHODS, INC_TYPES, OPEX } from "@/lib/hq/finance-model";
+import { asCur } from "@/lib/hq/money";
 import { logActivity } from "@/lib/hq/sales";
 import { lagosToday } from "@/lib/hq/work";
 
@@ -142,6 +143,7 @@ export async function saveAssetAction(id: string | null, input: Record<string, u
     cost: amount(input.cost),
     life: Math.min(240, Math.max(1, Math.round(Number(input.life) || 36))),
     notes: text(input.notes, 2000),
+    currency: asCur(input.currency),
   };
   if (!a.name) return fail("Name the asset.");
   if (!Number.isFinite(a.cost) || a.cost <= 0) return fail("Enter what it cost.");
@@ -163,10 +165,17 @@ export async function saveFinanceFigures(input: Record<string, unknown>): Promis
   const user = await requireModule("finance");
   const patch: fin.FinanceSettings = {};
   const n = (v: unknown) => (v === "" || v === null || v === undefined ? undefined : amount(v));
-  if ("loanBalance" in input) patch.loanBalance = n(input.loanBalance) ?? 0;
+  const cur = asCur(input.cur);
+  if ("loanBalance" in input && cur === "NGN") patch.loanBalance = n(input.loanBalance) ?? 0;
   if ("statementMonth" in input && month(input.statementMonth)) {
     const v = n(input.statement);
-    patch.statements = { [String(input.statementMonth)]: v === undefined || !Number.isFinite(v) ? null : v };
+    const one = { [String(input.statementMonth)]: v === undefined || !Number.isFinite(v) ? null : v };
+    if (cur === "NGN") patch.statements = one;
+    else {
+      // Each foreign account keeps its own statement closings, next to its opening balance.
+      const accounts = (await fin.getFinSettings()).accounts ?? {};
+      patch.accounts = { ...accounts, [cur]: { ...accounts[cur], statements: { ...accounts[cur]?.statements, ...one } } };
+    }
   }
   const tax: NonNullable<fin.FinanceSettings["tax"]> = {};
   if ("reserveRate" in input) tax.reserveRate = Math.min(100, Math.max(0, n(input.reserveRate) ?? 20));
@@ -190,3 +199,26 @@ export async function saveFinanceFigures(input: Record<string, unknown>): Promis
   return { ok: true, message: "Saved." };
 }
 
+
+/** Each account's opening balance and the day its books start from, from Settings. */
+export async function saveOpeningsAction(input: Record<string, unknown>): Promise<ActionResult> {
+  const user = await requireModule("finance");
+  const cash = (v: unknown) => (v === "" || v === null || v === undefined ? 0 : amount(v));
+  const patch: fin.FinanceSettings = {};
+  const current = await fin.getFinSettings();
+  const accounts = { ...current.accounts };
+  for (const c of CURRENCIES) {
+    const v = cash(input[`cash${c}`]);
+    if (!Number.isFinite(v)) return fail(`Enter the ${c} opening balance as a number.`);
+    const d = date(input[`date${c}`]);
+    if (input[`date${c}`] && !d) return fail(`Pick the day the ${c} account starts from.`);
+    if (c === "NGN") {
+      patch.openingCash = v;
+      if (d) patch.openingDate = d;
+    } else accounts[c] = { ...accounts[c], openingCash: v, ...(d ? { openingDate: d } : {}) };
+  }
+  patch.accounts = accounts;
+  await fin.patchFinSettings(patch, user.id);
+  refresh();
+  return { ok: true, message: "Opening balances saved." };
+}

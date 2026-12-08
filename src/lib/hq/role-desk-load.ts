@@ -14,6 +14,7 @@ import { listClientsFull, listContactsFull, listContracts } from "./sales";
 import { contractState } from "./sales-model";
 import { listDeals, listTalents } from "./talent";
 import { relDay } from "./work";
+import { CURRENCIES } from "./money";
 
 // Loads only what a person's role desks need, then builds them (role-desk.ts). Money (overdue
 // invoices, retainers to invoice) is loaded only for people with Invoices access.
@@ -50,7 +51,8 @@ export async function loadRoleDesk(user: DeskUser, today: string, leave: readonl
   let money: DeskInput["money"] = null;
   if (moneyDesk) {
     const books = await loadBooks({ ledger: canUse(user.roles, "finance") }, today);
-    const rows = retainerRows(finance(books), books, monthKey(today));
+    // Retainers from every account; each line keeps its own currency.
+    const rows = CURRENCIES.flatMap((c) => retainerRows(finance(books, c), monthKey(today)));
     money = {
       overdue: books.invoices
         .filter((i) => invStatus(i, today) === "overdue")

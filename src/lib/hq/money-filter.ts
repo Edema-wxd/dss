@@ -6,6 +6,8 @@
 // Pure, so it can be tested. Each takes the full record and returns the same shape with the
 // amounts set to null; anything that isn't an amount (currency, billing, pay flow) is kept.
 
+import { CURRENCIES, type Cur } from "./money";
+
 type Amount = number | null;
 
 export const clientNoMoney = <T extends { fee: Amount }>(c: T): T => ({ ...c, fee: null });
@@ -51,4 +53,12 @@ export function totalRoas(ads: readonly { spend: Amount; revenue: Amount }[]) {
   const spend = ads.reduce((s, a) => s + (a.spend ?? 0), 0);
   const revenue = ads.reduce((s, a) => s + (a.revenue ?? 0), 0);
   return spend ? Math.round((revenue / spend) * 10) / 10 : null;
+}
+
+/** Return on ad spend for each currency the ads are in, NGN then USD then GBP; never across currencies. */
+export function roasByCur(ads: readonly { currency: string | null; spend: Amount; revenue: Amount }[]): [Cur, number][] {
+  return CURRENCIES.flatMap((c): [Cur, number][] => {
+    const r = totalRoas(ads.filter((a) => (a.currency || "NGN") === c));
+    return r === null ? [] : [[c, r]];
+  });
 }

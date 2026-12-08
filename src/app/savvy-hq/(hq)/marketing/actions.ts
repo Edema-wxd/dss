@@ -12,6 +12,7 @@ import { canUse, isOwner, marketingTabsFor, seesMoney } from "@/lib/hq/access";
 import * as mkt from "@/lib/hq/marketing";
 import { AD_OBJ, AD_PLATFORMS, AD_STATUS, NEWS_TAGS, PLATFORMS, POST_FORMATS, POST_STATUS } from "@/lib/hq/marketing-model";
 import { patchGeneral } from "@/lib/hq/data";
+import { asCur } from "@/lib/hq/money";
 import { lagosToday } from "@/lib/hq/work";
 import { saveExpense } from "@/lib/hq/finance";
 
@@ -230,7 +231,7 @@ export async function saveAdAction(id: string | null, input: Record<string, unkn
       platform: AD_PLATFORMS.includes(String(input.platform)) ? String(input.platform) : "instagram",
       objective: (AD_OBJ as readonly string[]).includes(String(input.objective)) ? String(input.objective) : "Leads",
       status: oneOf(AD_STATUS, input.status, "planned"),
-      currency: ["NGN", "USD", "GBP", "EUR", "CAD"].includes(String(input.currency)) ? String(input.currency) : "NGN",
+      currency: asCur(input.currency),
       start: date(input.start),
       end: date(input.end),
       notes: text(input.notes, 2000),
@@ -248,7 +249,7 @@ export async function saveAdAction(id: string | null, input: Record<string, unkn
   const spend = n(input.spend) ?? 0;
   const delta = spend - (before?.loggedSpend ?? 0);
   if ((input.logFin === true || input.logFin === "on") && canUse(user.roles, "finance") && delta > 0) {
-    const currency = ["NGN", "USD", "GBP", "EUR", "CAD"].includes(String(input.currency)) ? String(input.currency) : "NGN";
+    const currency = asCur(input.currency);
     await saveExpense(
       null,
       { description: `Ads: ${name}`, amount: delta, currency, cat: "ads", date: lagosToday(), vendor: label(PLATFORMS, String(input.platform)), method: "Card", recurring: false, clientId: text(input.clientId, 40) || null },

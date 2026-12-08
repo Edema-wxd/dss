@@ -1,10 +1,15 @@
 import { invCalc, invStatus, type InvoiceLike } from "./invoice-model";
+import { asCur, type Cur, money } from "./money";
 import { addDays } from "./work";
 
 // The Finance engine: HQ's revenueFor, spendFor, plFor, ownerFor, cashAt, depreciation and tax
 // (f-finance.js, HQ version 24), ported formula for formula so the numbers match the books.
 // Pure: it takes everything as data, so the server, the reports and the tests share it.
 // Nothing is rounded here; rounding is for display only.
+//
+// DSS keeps three separate accounts, one per currency (NGN, USD, GBP). The engine works on one
+// account at a time: finance(books, "USD") sees only dollar records, and nothing is ever converted
+// from one currency to another.
 
 /* ── Constants ───────────────────────────────────────────────────────── */
 
@@ -36,6 +41,7 @@ export const EXP_CATS = [
   ["owner_personal", "Owner: personal spending from the business account", "owner", "faint"],
   ["owner_savings", "Owner: savings and investments", "owner", "faint"],
   ["suspense", "To confirm (not sure yet)", "suspense", "faint"],
+  ["moved_out", "Moved to another account (e.g. dollars sold for naira)", "move", "faint"],
 ] as const;
 export type CatGroup = (typeof EXP_CATS)[number][2];
 export const OPEX = EXP_CATS.filter((c) => c[2] === "opex").map((c) => c[0]) as string[];
@@ -49,6 +55,7 @@ export const CAT_GROUPS: readonly [CatGroup, string][] = [
   ["pass", "Talent pass-through"],
   ["owner", "Owner movements (not a cost)"],
   ["suspense", "To confirm"],
+  ["move", "Moved between accounts (not a cost)"],
 ];
 const CAT = new Map<string, (typeof EXP_CATS)[number]>(EXP_CATS.map((c) => [c[0], c]));
 /** Unknown categories count as "other", a running cost, as HQ did. */
@@ -65,15 +72,16 @@ export const INC_TYPES = [
   ["talent_receipt", "Talent deal money in (HQ keeps the commission, the rest goes out as a payout)"],
   ["owner", "Owner top-up (money you put in)"],
   ["loan", "Loan received"],
+  ["moved_in", "Moved in from another account (e.g. naira from dollars sold)"],
 ] as const;
-export const NOT_REVENUE = ["talent_receipt", "owner", "loan"];
+export const NOT_REVENUE = ["talent_receipt", "owner", "loan", "moved_in"];
 export const isRev = (x: { type: string }) => !NOT_REVENUE.includes(x.type);
 export const ACCTS = [
   ["business", "Business account"],
   ["personal", "Your personal account"],
 ] as const;
 export const EXP_METHODS = ["Bank transfer", "Card", "Cash", "Paystack", "Other"] as const;
-export const CURRENCIES = ["NGN", "USD", "GBP", "EUR", "CAD"] as const;
+export { CURRENCIES, type Cur } from "./money";
 export const TAXR = { cit: 30, levy: 4 };
 const LIVE = ["active", "onboarding", "offboarding"];
 
@@ -110,7 +118,7 @@ export type Income = {
 };
 export type BookedLine = { clientId: string; name: string; fee: number; currency: string; skip?: boolean; backfilled?: boolean };
 export type Booked = { month: string; locked: boolean; source: string; lines: BookedLine[]; seen: string[] };
-export type Asset = { id: string; name: string; cost: number; date: string; firstMonth: string; life: number | null; notes: string };
+export type Asset = { id: string; name: string; cost: number; currency: string; date: string; firstMonth: string; life: number | null; notes: string };
 export type Budget = { month: string; revenue: number | null; cats: Record<string, number> };
 export type FinClient = {
   id: string;
@@ -137,9 +145,13 @@ export type FinInvoice = InvoiceLike & {
   period: string;
   issueDate: string;
 };
+/** Opening balance of a foreign-currency account (the naira account keeps openingCash and openingDate). */
+export type Opening = { openingCash?: number; openingDate?: string; statements?: Record<string, number | null> };
 export type FinSettings = {
+  /** The naira account's opening balance and the day it starts from. */
   openingCash?: number;
   openingDate?: string;
+  accounts?: Partial<Record<"USD" | "GBP", Opening>>;
   statements?: Record<string, number | null>;
   booksTo?: string;
   importedFrom?: string;
@@ -161,7 +173,6 @@ export type FinSettings = {
 };
 export type Books = {
   today: string;
-  fx: Record<string, number | undefined>;
   settings: FinSettings;
   expenses: readonly Expense[];
   income: readonly Income[];
@@ -264,9 +275,8 @@ export type Revenue = {
   wht: number;
   total: number;
   collected: number;
-  missing: boolean;
 };
-export type Spend = Record<CatGroup | "total", number> & { byCat: Record<string, number>; missing: boolean };
+export type Spend = Record<CatGroup | "total", number> & { byCat: Record<string, number> };
 export type PL = {
   m: string | null;
   rev: number;
@@ -303,7 +313,7 @@ export type Owner = {
   takenOut: number;
 };
 
-const zeroRev = (): Revenue => ({ services: 0, retainers: 0, commission: 0, other: 0, vat: 0, wht: 0, total: 0, collected: 0, missing: false });
+const zeroRev = (): Revenue => ({ services: 0, retainers: 0, commission: 0, other: 0, vat: 0, wht: 0, total: 0, collected: 0 });
 const zeroSpend = (): Spend => ({
   byCat: {},
   opex: 0,
@@ -315,8 +325,8 @@ const zeroSpend = (): Spend => ({
   pass: 0,
   owner: 0,
   suspense: 0,
+  move: 0,
   total: 0,
-  missing: false,
 });
 const zeroOwner = (): Owner => ({
   injection: 0,
@@ -342,13 +352,9 @@ export function sumPL(list: readonly PL[]): PL {
   const out: PL = { m: null, rev: 0, r: zeroRev(), s: zeroSpend(), cos: 0, gross: 0, opex: 0, setup: 0, dep: 0, totalOpex: 0, capex: 0, op: 0, preSetup: 0, margin: null, gm: null };
   for (const p of list) {
     for (const k of ["rev", "cos", "gross", "opex", "setup", "dep", "totalOpex", "capex", "op", "preSetup"] as const) out[k] += p[k];
-    for (const k of Object.keys(out.r) as (keyof Revenue)[]) {
-      if (k === "missing") out.r.missing ||= p.r.missing;
-      else out.r[k] += p.r[k];
-    }
+    for (const k of Object.keys(out.r) as (keyof Revenue)[]) out.r[k] += p.r[k];
     for (const k of Object.keys(out.s) as (keyof Spend)[]) {
       if (k === "byCat") for (const [c, v] of Object.entries(p.s.byCat)) out.s.byCat[c] = (out.s.byCat[c] ?? 0) + v;
-      else if (k === "missing") out.s.missing ||= p.s.missing;
       else out.s[k] += p.s[k];
     }
   }
@@ -359,20 +365,35 @@ export function sumPL(list: readonly PL[]): PL {
 
 /* ── The engine ──────────────────────────────────────────────────────── */
 
-export function finance(b: Books) {
+/** Only the records of one account. */
+export function booksIn(b: Books, cur: Cur): Books {
+  const mine = (x: { currency?: string | null }) => asCur(x.currency) === cur;
+  return {
+    ...b,
+    expenses: b.expenses.filter(mine),
+    income: b.income.filter(mine),
+    invoices: b.invoices.filter(mine),
+    assets: b.assets.filter(mine),
+    clients: b.clients.filter(mine),
+    // Budgets are kept for the naira account only.
+    budgets: cur === "NGN" ? b.budgets : [],
+  };
+}
+
+/**
+ * The books of one account (naira unless another is asked for). Every figure is in that
+ * account's currency. Retainer lines (bookedFor) are the exception: they're stored for all
+ * accounts together, so bookedFor gives every line and retainersFor just this account's.
+ */
+export function finance(all: Books, cur: Cur = "NGN") {
+  const b = booksIn(all, cur);
   const today = b.today;
   const thisMonth = monthKey(today);
   const S = b.settings;
   const T = S.tax ?? {};
   const bookedByMonth = new Map(b.booked.map((d) => [d.month, d]));
   const budgets = new Map(b.budgets.map((d) => [d.month, d]));
-
-  /** Naira for an amount; null when there's no rate for its currency. */
-  const toNGN = (a: number, cur?: string | null): number | null => {
-    if (!cur || cur === "NGN") return Number(a) || 0;
-    const r = Number(b.fx[cur]);
-    return r ? (Number(a) || 0) * r : null;
-  };
+  const amt = (a: unknown) => Number(a) || 0;
 
   /* retainers */
   const retainerQualifies = (c: FinClient, m: string) =>
@@ -383,10 +404,11 @@ export function finance(b: Books) {
     (!c.startDate || c.startDate <= monthEnd(m)) &&
     (!c.endDate || c.endDate >= `${m}-01`);
 
+  /** Retainer lines from live clients in every account, as they're stored. */
   const liveLines = (m: string): BookedLine[] =>
-    b.clients.filter((c) => retainerQualifies(c, m)).map((c) => ({ clientId: c.id, name: c.name, fee: Number(c.fee), currency: c.currency || "NGN" }));
+    all.clients.filter((c) => retainerQualifies(c, m)).map((c) => ({ clientId: c.id, name: c.name, fee: Number(c.fee), currency: asCur(c.currency) }));
 
-  /** The retainers counted for a month: locked or past months as booked, this month live. */
+  /** The retainers counted for a month in every account: locked or past months as booked, this month live. */
   function bookedFor(m: string): BookedLine[] {
     const d = bookedByMonth.get(m);
     if (d && (d.locked || m < thisMonth)) return d.lines;
@@ -396,23 +418,18 @@ export function finance(b: Books) {
     }
     return d?.lines ?? [];
   }
+  /** This account's retainers for a month. */
+  const retainersFor = (m: string) => bookedFor(m).filter((l) => asCur(l.currency) === cur);
   const bookedIdsCache = new Map<string, Set<string>>();
   const bookedIds = (m: string) => {
     let s = bookedIdsCache.get(m);
-    if (!s) bookedIdsCache.set(m, (s = new Set(bookedFor(m).filter((l) => !l.skip).map((l) => l.clientId))));
+    if (!s) bookedIdsCache.set(m, (s = new Set(retainersFor(m).filter((l) => !l.skip).map((l) => l.clientId))));
     return s;
   };
 
   function revenueFor(m: string | null, a?: string, bb?: string, frac = 1): Revenue {
     const r = zeroRev();
-    if (m) {
-      for (const l of bookedFor(m)) {
-        if (l.skip) continue;
-        const v = toNGN(l.fee, l.currency);
-        if (v === null) r.missing = true;
-        else r.retainers += v * frac;
-      }
-    }
+    if (m) for (const l of retainersFor(m)) if (!l.skip) r.retainers += amt(l.fee) * frac;
     for (const i of b.invoices) {
       if (i.status === "void") continue;
       const c = invCalc(i);
@@ -420,41 +437,27 @@ export function finance(b: Books) {
       const vatShare = c.total ? c.vat / c.total : 0;
       for (const p of i.payments) {
         if (!inWin(p.date, m, a, bb)) continue;
-        const gross = (Number(p.amt) || 0) + (Number(p.wht) || 0);
-        const part = i.kind === "talent" ? (gross * net * (Number(i.commissionPct) || 0)) / 100 : gross * net;
-        const v = toNGN(part, i.currency);
-        if (v === null) {
-          r.missing = true;
-          continue;
-        }
+        const gross = amt(p.amt) + amt(p.wht);
+        const v = i.kind === "talent" ? (gross * net * amt(i.commissionPct)) / 100 : gross * net;
         r.collected += v;
         const per = i.period || (i.issueDate || "").slice(0, 7);
         if (i.kind === "client" && i.clientId && per && bookedIds(per).has(i.clientId)) {
           // already counted as a retainer
         } else if (i.kind === "client") r.services += v;
         else r.commission += v;
-        r.vat += toNGN(gross * vatShare, i.currency) || 0;
-        r.wht += toNGN(Number(p.wht) || 0, i.currency) || 0;
+        r.vat += gross * vatShare;
+        r.wht += amt(p.wht);
       }
     }
     for (const x of b.income) {
       if (x.type !== "talent_receipt" || !inWin(x.date, m, a, bb)) continue;
-      const v = toNGN(x.amount, x.currency);
-      if (v === null) {
-        r.missing = true;
-        continue;
-      }
-      r.commission += v;
-      r.collected += v;
+      r.commission += amt(x.amount);
+      r.collected += amt(x.amount);
     }
-    for (const e of b.expenses) if (e.cat === "talent_payout" && inWin(e.date, m, a, bb)) r.commission -= toNGN(e.amount, e.currency) || 0;
+    for (const e of b.expenses) if (e.cat === "talent_payout" && inWin(e.date, m, a, bb)) r.commission -= amt(e.amount);
     for (const x of b.income) {
       if (!isRev(x) || !inWin(x.date, m, a, bb)) continue;
-      const v = toNGN(x.amount, x.currency);
-      if (v === null) {
-        r.missing = true;
-        continue;
-      }
+      const v = amt(x.amount);
       r.collected += v;
       if (x.clientId && x.period && bookedIds(x.period).has(x.clientId)) continue;
       if (x.type === "commission") r.commission += v;
@@ -469,16 +472,12 @@ export function finance(b: Books) {
     const s = zeroSpend();
     for (const e of b.expenses) {
       if (!inWin(e.date, m, a, bb)) continue;
-      const v = toNGN(e.amount, e.currency);
-      if (v === null) {
-        s.missing = true;
-        continue;
-      }
+      const v = amt(e.amount);
       const cat = CAT.has(e.cat) ? e.cat : "other";
       const g = catGroup(cat);
       s.byCat[cat] = (s.byCat[cat] ?? 0) + v;
       s[g] += v;
-      if (g !== "owner" && g !== "suspense" && g !== "pass") s.total += v;
+      if (g !== "owner" && g !== "suspense" && g !== "pass" && g !== "move") s.total += v;
     }
     return s;
   }
@@ -538,7 +537,7 @@ export function finance(b: Books) {
     const o = zeroOwner();
     for (const x of b.income) {
       if (!inWin(x.date, m, a, bb)) continue;
-      const v = toNGN(x.amount, x.currency) || 0;
+      const v = amt(x.amount);
       if (x.type === "owner") o.injection += v;
       else if (x.type === "loan") o.loanIn += v;
       else if (x.type === "talent_receipt") o.talentIn += v;
@@ -547,7 +546,7 @@ export function finance(b: Books) {
     }
     for (const e of b.expenses) {
       if (!inWin(e.date, m, a, bb)) continue;
-      const v = toNGN(e.amount, e.currency) || 0;
+      const v = amt(e.amount);
       const g = catGroup(e.cat);
       if (e.cat === "owner_draw") o.drawings += v;
       else if (e.cat === "owner_personal") o.personal += v;
@@ -575,14 +574,20 @@ export function finance(b: Books) {
     return out;
   }
 
+  /** This account's opening balance and the day it starts from. */
+  const opening = (): Required<Omit<Opening, "statements">> =>
+    cur === "NGN"
+      ? { openingCash: Number(S.openingCash) || 0, openingDate: S.openingDate || "2026-01-01" }
+      : { openingCash: Number(S.accounts?.[cur]?.openingCash) || 0, openingDate: S.accounts?.[cur]?.openingDate || S.openingDate || "2026-01-01" };
+
   /** Business account balance at the end of a day, from the opening balance. */
   function cashAt(dateKey: string) {
-    const from = S.openingDate || "2026-01-01";
-    let c = Number(S.openingCash) || 0;
+    const { openingCash, openingDate: from } = opening();
+    let c = openingCash;
     const ok = (d: string) => !!d && d >= from && d <= dateKey;
-    for (const x of b.income) if (x.acct !== "personal" && ok(x.date)) c += toNGN(x.amount, x.currency) || 0;
-    for (const e of b.expenses) if (e.acct !== "personal" && ok(e.date)) c -= toNGN(e.amount, e.currency) || 0;
-    for (const i of b.invoices) for (const p of i.payments) if (ok(p.date)) c += toNGN(Number(p.amt) || 0, i.currency) || 0;
+    for (const x of b.income) if (x.acct !== "personal" && ok(x.date)) c += amt(x.amount);
+    for (const e of b.expenses) if (e.acct !== "personal" && ok(e.date)) c -= amt(e.amount);
+    for (const i of b.invoices) for (const p of i.payments) if (ok(p.date)) c += amt(p.amt);
     return c;
   }
 
@@ -595,11 +600,16 @@ export function finance(b: Books) {
     const auto = a < bb ? a : bb;
     return { start, end, due: T.dueOverride || auto, provisional: !T.incorporated };
   }
-  function smallCo() {
+  /**
+   * The small-company test. Its limits are in naira, so it's always worked out on the naira
+   * account, and the other accounts reserve at the same rate.
+   */
+  function smallCo(): { small: boolean; annual: number; fixed: number; prof: boolean } {
+    if (cur !== "NGN") return finance(all, "NGN").smallCo();
     const start = taxPeriod().start;
     const months = Math.max(1, monthsBetween(monthKey(start), thisMonth) + 1);
     const annual = (monthsIn(start, today).reduce((t, m) => t + revenueFor(m).total, 0) / months) * 12;
-    const fixed = Number(T.fixedAssets) || b.expenses.filter((e) => catGroup(e.cat) === "capex").reduce((t, e) => t + (toNGN(e.amount, e.currency) || 0), 0);
+    const fixed = Number(T.fixedAssets) || b.expenses.filter((e) => catGroup(e.cat) === "capex").reduce((t, e) => t + amt(e.amount), 0);
     const prof = T.professional !== false;
     let small = annual <= 100e6 && fixed <= 250e6 && !prof;
     if (T.treatment === "small") small = true;
@@ -609,36 +619,33 @@ export function finance(b: Books) {
   const taxRate = () => (smallCo().small ? 0 : TAXR.cit + TAXR.levy);
   const taxRateFor = (m?: string) => (!T.incorporated || (m || thisMonth) < T.incorporated.slice(0, 7) ? Number(T.reserveRate ?? 20) : taxRate());
 
-  /* budgets */
+  /* budgets (naira account only) */
+  const hasBudgets = cur === "NGN";
   const budgetFor = (m: string) => budgets.get(m)?.cats ?? {};
   const budgetTotal = (m: string) => OPEX.reduce((t, k) => t + (Number(budgetFor(m)[k]) || 0), 0);
   const budgetRevenue = (m: string) => budgets.get(m)?.revenue ?? null;
 
   /** Monthly fees from live clients billed monthly. */
-  const recurring = () =>
-    b.clients.filter((c) => LIVE.includes(c.status) && c.billing !== "project" && c.fee).reduce((t, c) => t + (toNGN(Number(c.fee), c.currency) || 0), 0);
+  const recurring = () => b.clients.filter((c) => LIVE.includes(c.status) && c.billing !== "project" && c.fee).reduce((t, c) => t + amt(c.fee), 0);
 
   /** Command centre numbers. */
   function finStats() {
     const rv = revenueFor(thisMonth);
-    let outNGN = 0;
+    let out = 0;
     let overdue = 0;
     let open = 0;
-    let missing = rv.missing;
     for (const i of b.invoices) {
       const st = invStatus(i, today);
       if (st === "overdue") overdue++;
       if (st === "sent" || st === "part" || st === "overdue") {
         open++;
-        const v = toNGN(invCalc(i).balance, i.currency);
-        if (v === null) missing = true;
-        else outNGN += v;
+        out += invCalc(i).balance;
       }
     }
-    return { revNGN: rv.total, cashNGN: rv.collected, retainNGN: rv.retainers, commNGN: rv.commission, outNGN, open, overdue, missing };
+    return { cur, rev: rv.total, cash: rv.collected, retain: rv.retainers, comm: rv.commission, out, open, overdue };
   }
 
-  /** What a client has brought in, cost and still owes. */
+  /** What a client has brought in, cost and still owes in this account. */
   function clientMoney(clientId: string) {
     let inAll = 0;
     let inMonth = 0;
@@ -648,31 +655,33 @@ export function finance(b: Books) {
       const c = invCalc(i);
       const net = c.total ? (c.total - c.vat) / c.total : 1;
       for (const p of i.payments) {
-        const v = toNGN(((Number(p.amt) || 0) + (Number(p.wht) || 0)) * net, i.currency) || 0;
+        const v = (amt(p.amt) + amt(p.wht)) * net;
         inAll += v;
         if (p.date?.slice(0, 7) === thisMonth) inMonth += v;
       }
-      if (["sent", "part", "overdue"].includes(invStatus(i, today))) owed += toNGN(c.balance, i.currency) || 0;
+      if (["sent", "part", "overdue"].includes(invStatus(i, today))) owed += c.balance;
     }
     for (const x of b.income) {
       if (x.clientId !== clientId) continue;
-      const v = toNGN(x.amount, x.currency) || 0;
-      inAll += v;
-      if (x.date.slice(0, 7) === thisMonth) inMonth += v;
+      inAll += amt(x.amount);
+      if (x.date.slice(0, 7) === thisMonth) inMonth += amt(x.amount);
     }
-    const out = b.expenses.filter((e) => e.clientId === clientId).reduce((t, e) => t + (toNGN(e.amount, e.currency) || 0), 0);
+    const out = b.expenses.filter((e) => e.clientId === clientId).reduce((t, e) => t + amt(e.amount), 0);
     const profit = inAll - out;
     return { inAll, inMonth, out, owed, profit, margin: inAll ? (profit / inAll) * 100 : null };
   }
 
   return {
+    cur,
+    books: b,
     today,
     thisMonth,
     settings: S,
-    toNGN,
+    opening,
     retainerQualifies,
     liveLines,
     bookedFor,
+    retainersFor,
     bookedIds,
     revenueFor,
     spendFor,
@@ -689,6 +698,7 @@ export function finance(b: Books) {
     smallCo,
     taxRate,
     taxRateFor,
+    hasBudgets,
     budgetFor,
     budgetTotal,
     budgetRevenue,
@@ -734,10 +744,11 @@ export function payeMonthly(monthly: number) {
 
 export type RetainerRow = BookedLine & { status: string; tone: "plain" | "ok" | "sky" | "bad" | "warn"; paid: number; auto: boolean; invoiced: boolean; late: boolean };
 
-/** Each retainer line for a month with where it stands: paid, part paid, invoiced, or not yet. */
-export function retainerRows(f: Finance, b: Books, m: string): RetainerRow[] {
+/** Each of the account's retainer lines for a month with where it stands: paid, part paid, invoiced, or not yet. */
+export function retainerRows(f: Finance, m: string): RetainerRow[] {
+  const b = f.books;
   const today = b.today;
-  return f.bookedFor(m).map((l) => {
+  return f.retainersFor(m).map((l) => {
     const c = b.clients.find((x) => x.id === l.clientId);
     const auto = c?.payMode === "auto";
     const invs = b.invoices.filter((i) => i.clientId === l.clientId && i.status !== "void" && (i.period || i.issueDate.slice(0, 7)) === m);
@@ -767,24 +778,26 @@ const ordinal = (n: number) => `${n}${n % 10 === 1 && n !== 11 ? "st" : n % 10 =
 
 export type Alert = { title: string; detail?: string; tone: "bad" | "warn" | "sky" };
 
-/** The "Needs attention" list on the Finance overview, in HQ's order. */
-export function finAlerts(f: Finance, b: Books, m: string): Alert[] {
+/** The "Needs attention" list on the Finance overview for one account, in HQ's order. */
+export function finAlerts(f: Finance, m: string): Alert[] {
   const out: Alert[] = [];
+  const b = f.books;
   const today = b.today;
-  const bud = f.budgetFor(m);
-  const s = f.spendFor(m);
-  for (const k of OPEX) {
-    const cap = Number(bud[k]) || 0;
-    if (cap > 0 && (s.byCat[k] ?? 0) > cap) out.push({ title: `${catLabel(k)} is over budget`, detail: `Spent ${Math.round(s.byCat[k])} of ${Math.round(cap)}.`, tone: "bad" });
-  }
   const next = addMonth(m, 1);
-  if (m === monthKey(today) && Number(today.slice(8)) >= 20 && !f.budgetTotal(next)) out.push({ title: "Next month has no budget yet", detail: `Set ${monthName(next)}'s budget before it starts.`, tone: "warn" });
-  if (!f.budgetTotal(m)) out.push({ title: `No budget set for ${monthName(m)}`, tone: "warn" });
+  if (f.hasBudgets) {
+    const bud = f.budgetFor(m);
+    const s = f.spendFor(m);
+    for (const k of OPEX) {
+      const cap = Number(bud[k]) || 0;
+      if (cap > 0 && (s.byCat[k] ?? 0) > cap) out.push({ title: `${catLabel(k)} is over budget`, detail: `Spent ${Math.round(s.byCat[k])} of ${Math.round(cap)}.`, tone: "bad" });
+    }
+    if (m === monthKey(today) && Number(today.slice(8)) >= 20 && !f.budgetTotal(next)) out.push({ title: "Next month has no budget yet", detail: `Set ${monthName(next)}'s budget before it starts.`, tone: "warn" });
+    if (!f.budgetTotal(m)) out.push({ title: `No budget set for ${monthName(m)}`, tone: "warn" });
+  }
   const r = f.revenueFor(m);
-  if (r.missing || s.missing) out.push({ title: "Some amounts aren't counted", detail: "Add exchange rates in Settings so foreign currency counts.", tone: "warn" });
-  if (r.vat > 0) out.push({ title: `VAT of ${Math.round(r.vat).toLocaleString("en-NG")} collected in ${monthName(m, true).slice(0, 3)}`, detail: `Remit by 21 ${monthName(next)}.`, tone: "sky" });
+  if (r.vat > 0) out.push({ title: `VAT of ${money(r.vat, f.cur)} collected in ${monthName(m, true).slice(0, 3)}`, detail: `Remit by 21 ${monthName(next)}.`, tone: "sky" });
   if (m === monthKey(today)) {
-    const rows = retainerRows(f, b, m);
+    const rows = retainerRows(f, m);
     const late = rows.filter((x) => x.late && !x.skip).length;
     if (late) out.push({ title: `${late} automatic payment${late === 1 ? "" : "s"} not received`, tone: "bad" });
     if (Number(today.slice(8)) >= 3) {
@@ -799,8 +812,9 @@ export function finAlerts(f: Finance, b: Books, m: string): Alert[] {
   return out;
 }
 
-/** Every money movement in a window, newest first: expenses out, income in, invoice payments in. */
-export function finTxns(b: Books, from: string, to: string) {
+/** Every money movement in an account in a window, newest first: expenses out, income in, invoice payments in. */
+export function finTxns(f: Finance, from: string, to: string) {
+  const b = f.books;
   const out: { id: string; date: string; label: string; amount: number; currency: string; kind: "expense" | "income" | "payment"; personal: boolean; ref?: string }[] = [];
   for (const e of b.expenses) if (e.date >= from && e.date <= to) out.push({ id: e.id, date: e.date, label: e.description || catLabel(e.cat), amount: -e.amount, currency: e.currency, kind: "expense", personal: e.acct === "personal" });
   for (const x of b.income) if (x.date >= from && x.date <= to) out.push({ id: x.id, date: x.date, label: x.description || x.from, amount: x.amount, currency: x.currency, kind: "income", personal: x.acct === "personal" });

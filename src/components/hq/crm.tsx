@@ -7,7 +7,8 @@ import { addContact, contactHistory, logTouch, moveContactKind, removeContact, s
 import { Button, Field, btn, fieldClass, useToast } from "@/components/desk/ui";
 import type { Contact, TimelineEntry } from "@/lib/hq/sales";
 import { CURRENCIES, FOLLOW_UP_IN, REL_TYPES, SERVICES, SOURCES, TOUCH_TYPES, followUpDue, label, stagesFor } from "@/lib/hq/sales-model";
-import { addDays, compactNaira, relDay } from "@/lib/hq/work";
+import { byCur } from "@/lib/hq/money";
+import { addDays, compactEach, compactMoney, relDay } from "@/lib/hq/work";
 import { cn } from "@/lib/utils";
 import { ClientForm, Timeline } from "./clients";
 import { Avatar, Dialog, EmptyNote, Pill, useRun } from "./kit";
@@ -101,7 +102,7 @@ export function CrmView({ contacts, w, money, talents }: Props) {
           {c.ownerId && <Avatar name={nameOf(c.ownerId)} />}
           <span className={cn(c.nextDate && c.nextDate < w.today ? "font-semibold text-[#c42b3c]" : c.nextDate === w.today ? "text-pink" : "text-slate")}>{c.nextDate ? relDay(c.nextDate, w.today) : "No follow-up"}</span>
           <span className="flex-1" />
-          {money && c.value ? compactNaira(c.value) : ""}
+          {money && c.value ? compactMoney(c.value, c.currency) : ""}
         </span>
       </button>
     </article>
@@ -178,7 +179,7 @@ export function CrmView({ contacts, w, money, talents }: Props) {
         <Board>
           {stages.map(([k, l]) => {
             const items = list.filter((c) => c.stage === k).sort((a, b) => (a.nextDate || "9999").localeCompare(b.nextDate || "9999"));
-            const total = items.reduce((s, c) => s + (c.currency === "NGN" ? (c.value ?? 0) : 0), 0);
+            const totals = byCur(items, (c) => c.currency, (c) => c.value);
             return (
               <section
                 key={k}
@@ -203,7 +204,11 @@ export function CrmView({ contacts, w, money, talents }: Props) {
               >
                 <h2 className="flex min-w-0 items-center gap-2 px-1 text-sm font-bold">
                   <span className="truncate">{l}</span> <Pill>{items.length}</Pill>
-                  {money && total > 0 && <span className="ml-auto flex-none text-xs font-normal text-slate">{compactNaira(total)}</span>}
+                  {money && totals.length > 0 && (
+                    <span title={compactEach(totals)} className={cn("ml-auto text-xs font-normal text-slate", totals.length > 1 ? "min-w-0 truncate" : "flex-none")}>
+                      {compactEach(totals)}
+                    </span>
+                  )}
                 </h2>
                 {items.slice(0, 80).map(card)}
                 {!items.length && <p className="rounded-2xl border-2 border-dashed border-ink/15 px-3 py-4 text-center text-xs text-slate">{dragId ? "Drop it here" : "Drop contacts here"}</p>}

@@ -3,7 +3,7 @@ import { DeskSetupNotice } from "@/components/desk/setup-notice";
 import { AdsView } from "@/components/hq/marketing";
 import { canUse, seesMoney } from "@/lib/hq/access";
 import { listAds } from "@/lib/hq/marketing";
-import { adNoMoney, totalRoas } from "@/lib/hq/money-filter";
+import { adNoMoney, roasByCur } from "@/lib/hq/money-filter";
 import { listClientsFull } from "@/lib/hq/sales";
 import { NotConfiguredError } from "@/lib/desk/db";
 import { requireMarketingDashboard } from "@/lib/hq/marketing-guard";
@@ -29,7 +29,7 @@ async function Tab() {
     props = {
       // budget, spend and revenue stay on the server for roles that don't see money; ratios go instead
       ads: money ? ads : ads.map(adNoMoney),
-      roasAll: money ? null : totalRoas(ads.filter((a) => a.status !== "planned" && a.currency === "NGN")),
+      roasAll: money ? null : roasByCur(ads.filter((a) => a.status !== "planned")),
       clients: clients.filter((c) => c.status !== "ended").map((c) => ({ id: c.id, name: c.name })),
       money,
       fin: canUse(user.roles, "finance"),

@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { buckets, finance, finWindow, monthsIn, payeMonthly, prevWindow, sumPL, type Books, type Expense, type Income } from "./finance-model";
+import { buckets, finAlerts, finance, finTxns, finWindow, monthsIn, payeMonthly, prevWindow, retainerRows, sumPL, type Books, type Expense, type Income } from "./finance-model";
 
 // Made-up books. None of these names or amounts are real.
-const exp = (id: string, date: string, amount: number, cat: string, acct = "business"): Expense => ({
-  id, date, amount, currency: "NGN", cat, acct, description: id, vendor: "", method: "Bank transfer", clientId: null, assetId: null, recurring: false, receipt: "", source: "",
+const exp = (id: string, date: string, amount: number, cat: string, acct = "business", currency = "NGN"): Expense => ({
+  id, date, amount, currency, cat, acct, description: id, vendor: "", method: "Bank transfer", clientId: null, assetId: null, recurring: false, receipt: "", source: "",
 });
 const inc = (id: string, date: string, amount: number, type: string, more: Partial<Income> = {}): Income => ({
   id, date, amount, currency: "NGN", type, acct: "business", description: id, from: "", clientId: null, period: "", source: "", ...more,
@@ -11,7 +11,6 @@ const inc = (id: string, date: string, amount: number, type: string, more: Parti
 
 const books = (over: Partial<Books> = {}): Books => ({
   today: "2026-03-15",
-  fx: { USD: 1500 },
   settings: { openingCash: 100000, openingDate: "2026-01-01", tax: { reserveRate: 20 } },
   expenses: [
     exp("rent", "2026-01-05", 50000, "workspace"),
@@ -36,7 +35,7 @@ const books = (over: Partial<Books> = {}): Books => ({
     },
   ],
   booked: [{ month: "2026-02", locked: true, source: "books", lines: [], seen: [] }],
-  assets: [{ id: "a1", name: "Laptop", cost: 360000, date: "2026-01-10", firstMonth: "2026-01", life: 36, notes: "" }],
+  assets: [{ id: "a1", name: "Laptop", cost: 360000, currency: "NGN", date: "2026-01-10", firstMonth: "2026-01", life: 36, notes: "" }],
   budgets: [{ month: "2026-01", revenue: null, cats: { workspace: 40000, transport: 5000 } }],
   clients: [
     { id: "c1", name: "Client One", status: "active", health: "good", billing: "monthly", fee: 250000, currency: "NGN", startDate: "2026-01-01", endDate: "", leavingOn: "", payMode: "invoice", payDay: null },
@@ -58,10 +57,10 @@ describe("profit and loss", () => {
     expect(p.capex).toBe(360000);
     expect(p.op).toBe(320000 - 55000 - 10000);
   });
-  it("counts an invoice payment before VAT, converted at the FX rate", () => {
+  it("leaves a dollar invoice out of the naira account", () => {
     const p = f.plFor("2026-02");
-    expect(p.r.services).toBeCloseTo(150000);
-    expect(p.r.vat).toBeCloseTo(11250);
+    expect(p.r.services).toBe(0);
+    expect(p.r.vat).toBe(0);
     expect(p.setup).toBe(30000);
     expect(p.preSetup).toBeCloseTo(p.op + 30000);
   });
@@ -81,7 +80,7 @@ describe("profit and loss", () => {
   });
   it("adds months up", () => {
     const all = sumPL(monthsIn("2026-01", "2026-03").map((m) => f.plFor(m)));
-    expect(all.rev).toBeCloseTo(320000 + 150000 + 250000);
+    expect(all.rev).toBeCloseTo(320000 + 250000);
     expect(all.margin).toBeCloseTo((all.op / all.rev) * 100);
   });
 });
@@ -91,7 +90,7 @@ describe("cash, owner and assets", () => {
   it("follows the business account only, including owner and capital money", () => {
     // 100k + 300k + 100k + 20k in; 50k + 360k + 40k - 5k + 80k out; personal fuel left out
     expect(f.cashAt("2026-01-31")).toBe(100000 + 420000 - 525000);
-    expect(f.cashAt("2026-02-28")).toBeCloseTo(f.cashAt("2026-01-31") - 30000 + 107.5 * 1500);
+    expect(f.cashAt("2026-02-28")).toBeCloseTo(f.cashAt("2026-01-31") - 30000);
   });
   it("shows what the owner put in and took out", () => {
     const o = f.ownerFor("2026-01");
@@ -114,10 +113,72 @@ describe("cash, owner and assets", () => {
     expect(g.taxRateFor("2026-03")).toBe(34);
     expect(g.taxPeriod().due).toBe("2027-09-05");
   });
-  it("skips amounts with no FX rate and says so", () => {
-    const g = finance(books({ fx: {} }));
-    expect(g.plFor("2026-02").r.missing).toBe(true);
-    expect(g.plFor("2026-02").r.services).toBe(0);
+});
+
+describe("separate accounts", () => {
+  // A dollar account alongside the naira one: its own client, costs, asset and opening balance.
+  const usd = books({
+    settings: { openingCash: 100000, openingDate: "2026-01-01", accounts: { USD: { openingCash: 500, openingDate: "2026-02-01" } }, tax: { reserveRate: 20 } },
+    expenses: [
+      ...books().expenses,
+      exp("hosting", "2026-02-05", 40, "subs", "business", "USD"),
+      exp("sold", "2026-02-20", 300, "moved_out", "business", "USD"),
+      exp("mic", "2026-02-21", 240, "capital", "business", "USD"),
+    ],
+    income: [...books().income, inc("naira-in", "2026-02-20", 450000, "moved_in")],
+    assets: [...books().assets, { id: "a2", name: "Mic", cost: 240, currency: "USD", date: "2026-02-21", firstMonth: "2026-02", life: 24, notes: "" }],
+    clients: [
+      ...books().clients,
+      { id: "c3", name: "Client Three", status: "active", health: "good", billing: "monthly", fee: 1000, currency: "USD", startDate: "2026-01-01", endDate: "", leavingOn: "", payMode: "invoice", payDay: null },
+    ],
+  });
+  const n = finance(usd);
+  const d = finance(usd, "USD");
+
+  it("counts each account in its own currency, with nothing converted", () => {
+    const p = d.plFor("2026-02");
+    expect(p.r.services).toBeCloseTo(100); // the $107.50 invoice less VAT
+    expect(p.r.vat).toBeCloseTo(7.5);
+    expect(p.opex).toBe(40);
+    expect(p.dep).toBe(10);
+    expect(n.plFor("2026-02").r.services).toBe(0);
+    expect(n.plFor("2026-02").opex).toBe(0);
+  });
+  it("keeps money moved between accounts out of revenue and costs, but in cash", () => {
+    expect(d.plFor("2026-02").s.total).toBe(40 + 240); // spent: hosting and the mic, not the $300 sold
+    expect(d.plFor("2026-02").s.move).toBe(300);
+    expect(n.plFor("2026-02").rev).toBe(0); // the naira it bought isn't revenue
+    expect(n.cashAt("2026-02-28") - n.cashAt("2026-02-19")).toBe(450000);
+    expect(d.cashAt("2026-02-28")).toBeCloseTo(500 + 107.5 - 40 - 300 - 240);
+  });
+  it("starts each account from its own opening balance", () => {
+    expect(d.cashAt("2026-01-31")).toBe(500); // before the dollar account starts, only its opening
+    expect(d.opening()).toEqual({ openingCash: 500, openingDate: "2026-02-01" });
+  });
+  it("counts retainers in the account of the client's currency", () => {
+    expect(n.retainersFor("2026-03").map((l) => l.clientId)).toEqual(["c1"]);
+    expect(d.retainersFor("2026-03").map((l) => l.clientId)).toEqual(["c3"]);
+    expect(n.bookedFor("2026-03").map((l) => l.clientId)).toEqual(["c1", "c3"]); // stored together
+    expect(d.plFor("2026-03").r.retainers).toBe(1000);
+    expect(retainerRows(d, "2026-03").map((r) => r.clientId)).toEqual(["c3"]);
+  });
+  it("keeps budgets on the naira account only", () => {
+    expect(n.hasBudgets).toBe(true);
+    expect(d.hasBudgets).toBe(false);
+    expect(d.budgetTotal("2026-01")).toBe(0);
+    expect(finAlerts(d, "2026-03").some((a) => a.title.includes("budget"))).toBe(false);
+  });
+  it("lists only the account's own money in and out", () => {
+    expect(finTxns(d, "2026-02-01", "2026-02-28").every((t) => t.currency === "USD")).toBe(true);
+    expect(finTxns(n, "2026-02-01", "2026-02-28").some((t) => t.currency === "USD")).toBe(false);
+  });
+  it("reserves tax on each account at the naira account's rate", () => {
+    expect(d.taxRate()).toBe(n.taxRate());
+    expect(d.smallCo()).toEqual(n.smallCo());
+  });
+  it("shows a client's money per account", () => {
+    expect(d.clientMoney("c2").inAll).toBeCloseTo(100);
+    expect(n.clientMoney("c2").inAll).toBe(0);
   });
 });
 

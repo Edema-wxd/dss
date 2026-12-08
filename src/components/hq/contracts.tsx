@@ -6,7 +6,8 @@ import { addMissingClientContracts, removeContract, renewContract, renewalTask, 
 import { Button, Field, Panel, btn, fieldClass } from "@/components/desk/ui";
 import type { Contract } from "@/lib/hq/sales";
 import { CT_KINDS, CT_RENEW, CT_STATUS, CURRENCIES, contractRank, contractState, label, renewedEnd } from "@/lib/hq/sales-model";
-import { compactNaira } from "@/lib/hq/work";
+import { byCur } from "@/lib/hq/money";
+import { compactEach, compactNaira } from "@/lib/hq/work";
 import { cn } from "@/lib/utils";
 import { Bar, Dialog, EmptyNote, Pill, useRun } from "./kit";
 import type { WorkProps } from "./tasks";
@@ -31,14 +32,14 @@ export function ContractsView({ contracts, clients, talents, w, money }: Props) 
   const soon = contracts.map((c) => ({ c, s: contractState(c, w.today) })).filter(({ s }) => ["soon", "decide", "lapsed"].includes(s.k));
   const decide = soon.filter(({ s }) => s.k !== "soon");
   const uncovered = clients.filter((c) => ["active", "onboarding", "paused"].includes(c.status) && !contracts.some((k) => k.clientId === c.id));
-  const soonValue = soon.reduce((t, { c }) => t + (c.currency === "NGN" ? (c.value ?? 0) : 0), 0);
+  const soonValue = byCur(soon, ({ c }) => c.currency, ({ c }) => c.value);
 
   return (
     <>
       <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {[
           ["Live contracts", live.length, `${contracts.filter((c) => c.status === "draft").length} waiting to be signed`],
-          ["Ending in 90 days", soon.length, money && soonValue ? `${compactNaira(soonValue)} up for renewal` : "plan the conversations early"],
+          ["Ending in 90 days", soon.length, money && soonValue.length ? `${compactEach(soonValue)} up for renewal` : "plan the conversations early"],
           ["Decide now", decide.length, "notice window open or passed"],
           ["Clients without one", uncovered.length, uncovered.length ? "add their agreements" : "every client is covered"],
         ].map(([l, v, s]) => (

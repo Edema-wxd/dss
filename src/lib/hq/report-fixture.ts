@@ -5,7 +5,6 @@ import type { ReportData } from "./report-model";
 
 const books: Books = {
   today: "2026-11-03",
-  fx: {},
   settings: { tax: { reserveRate: 20 } },
   expenses: [
     { id: "e1", date: "2026-10-05", amount: 120000, currency: "NGN", cat: "workspace", acct: "business", description: "Desk", vendor: "", method: "", clientId: null, assetId: null, recurring: false, receipt: "", source: "" },
@@ -23,7 +22,7 @@ export const reportFixture = (): ReportData => ({
   today: "2026-11-03",
   monthlyGoal: 2000000,
   f: finance(books),
-  toNGN: (a) => a,
+  others: [],
   people: [
     { id: 1, name: "Ada Owner" },
     { id: 2, name: "Bo Staff" },

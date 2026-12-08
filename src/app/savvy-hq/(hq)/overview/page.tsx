@@ -13,7 +13,8 @@ import { canUse, isOwner, seesMoney } from "@/lib/hq/access";
 import { getGeneral, getStandups, kpiStates, listClients, listContacts, listKpis, listPeople, listTasks, liveDeals } from "@/lib/hq/data";
 import { loadBooks } from "@/lib/hq/finance";
 import { finance } from "@/lib/hq/finance-model";
-import { addDays, compactNaira, lagosToday, longDate, personScore, relDay } from "@/lib/hq/work";
+import { CURRENCIES, byCur } from "@/lib/hq/money";
+import { addDays, compactEach, compactMoney, compactNaira, lagosToday, longDate, personScore, relDay } from "@/lib/hq/work";
 
 import { listContracts } from "@/lib/hq/sales";
 import { LIVE, contractState } from "@/lib/hq/sales-model";
@@ -66,9 +67,9 @@ async function Overview() {
       ? (await listContracts()).map((c) => ({ c, s: contractState(c, today) })).filter(({ s }) => s.k === "decide" || s.k === "lapsed")
       : [];
     // Money tiles for anyone with Invoices access (HQ's finOK); without Finance they count invoices only.
-    const fin = canUse(user.roles, "invoices")
-      ? { stats: finance(await loadBooks({ ledger: canUse(user.roles, "finance") }, today)).finStats(), goal: Number((await getGeneral()).monthlyGoal) || 20000000 }
-      : null;
+    // One set of figures per account; naira leads, dollars and pounds show underneath when there's any.
+    const books = canUse(user.roles, "invoices") ? await loadBooks({ ledger: canUse(user.roles, "finance") }, today) : null;
+    const fin = books ? { accounts: CURRENCIES.map((c) => finance(books, c).finStats()), goal: Number((await getGeneral()).monthlyGoal) || 20000000 } : null;
     v = { user, today, people: people.filter((p) => p.active), standups, tasks, contacts, clients, deals, contractAlerts, kpis: await kpiStates(kpis, today), fin };
   } catch (e) {
     if (e instanceof NotConfiguredError) return <DeskSetupNotice />;
@@ -81,7 +82,10 @@ async function Overview() {
   const doneWeek = tasks.filter((t) => t.status === "done" && t.doneDay >= addDays(today, -6));
   const sales = contacts.filter((c) => c.kind !== "talent");
   const openSales = sales.filter((c) => !["won", "lost"].includes(c.stage));
-  const pipeline = openSales.reduce((s, c) => s + (c.currency === "NGN" || !c.currency ? c.value ?? 0 : 0), 0);
+  const pipeline = byCur(openSales, (c) => c.currency, (c) => c.value);
+  const ngn = fin?.accounts[0];
+  const others = fin?.accounts.slice(1) ?? [];
+  const overdueInvoices = fin?.accounts.reduce((t, a) => t + a.overdue, 0) ?? 0;
   const wonMonth = sales.filter((c) => c.stage === "won" && c.wonAt.slice(0, 7) === today.slice(0, 7));
   const overdueFollowUps = contacts.filter((c) => c.nextDate && c.nextDate < today && !["won", "lost", "nofit"].includes(c.stage));
   const risk = clients.filter((c) => LIVE.includes(c.status) && c.health === "risk");
@@ -102,8 +106,8 @@ async function Overview() {
       sub: "Contract needs a decision",
       href: "/savvy-hq/contracts",
     })),
-    ...(fin?.stats.overdue
-      ? [{ icon: <AlertTriangle className="size-4 text-[#c42b3c]" aria-hidden />, text: `${fin.stats.overdue} invoice${fin.stats.overdue === 1 ? " is" : "s are"} overdue`, sub: "Chase today", href: "/savvy-hq/invoices" }]
+    ...(overdueInvoices
+      ? [{ icon: <AlertTriangle className="size-4 text-[#c42b3c]" aria-hidden />, text: `${overdueInvoices} invoice${overdueInvoices === 1 ? " is" : "s are"} overdue`, sub: "Chase today", href: "/savvy-hq/invoices" }]
       : []),
     ...(overdueFollowUps.length
       ? [{ icon: <Phone className="size-4 text-[#a35c0a]" aria-hidden />, text: `${overdueFollowUps.length} follow-ups are overdue`, sub: [...new Set(overdueFollowUps.map((c) => first(c.ownerId)))].join(", ") }]
@@ -127,18 +131,29 @@ async function Overview() {
       <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Stat label="Tasks done this week" value={doneWeek.length} sub="across the team" />
         <Stat label="Overdue tasks" value={overdue.length} sub={overdue.length ? "across the team" : "nothing late"} />
-        <Stat label="Open pipeline" value={money ? compactNaira(pipeline) : openSales.length} sub={`${openSales.length} prospects, ${wonMonth.length} won this month`} />
+        <Stat label="Open pipeline" value={money ? compactEach(pipeline) : openSales.length} sub={`${openSales.length} prospects, ${wonMonth.length} won this month`} />
         <Stat label="Checked in today" value={`${checked.length}/${people.length}`} sub={people.length - checked.length ? `${people.length - checked.length} not yet` : "Everyone's in"} />
-        {fin && (
+        {fin && ngn && (
           <>
-            <Stat
-              label="DSS revenue this month"
-              value={compactNaira(fin.stats.revNGN)}
-              sub={`${Math.round((fin.stats.revNGN / fin.goal) * 100)}% of goal · ${compactNaira(fin.stats.cashNGN)} cash in${fin.stats.missing ? " · set FX rates" : ""}`}
-            >
-              <Bar pct={(fin.stats.revNGN / fin.goal) * 100} label="Revenue against the monthly goal" />
+            <Stat label="DSS revenue this month" value={compactNaira(ngn.rev)} sub={`${Math.round((ngn.rev / fin.goal) * 100)}% of goal · ${compactNaira(ngn.cash)} cash in`}>
+              <Bar pct={(ngn.rev / fin.goal) * 100} label="Revenue against the monthly goal" />
+              {others
+                .filter((a) => Math.abs(a.rev) >= 0.5 || Math.abs(a.cash) >= 0.5)
+                .map((a) => (
+                  <span key={a.cur} className="text-sm text-slate">
+                    {a.cur} account: {compactMoney(a.rev, a.cur)} revenue · {compactMoney(a.cash, a.cur)} cash in
+                  </span>
+                ))}
             </Stat>
-            <Stat label="Outstanding" value={compactNaira(fin.stats.outNGN)} sub={fin.stats.overdue ? `${fin.stats.overdue} overdue invoice${fin.stats.overdue === 1 ? "" : "s"}` : "nothing overdue"} />
+            <Stat label="Outstanding" value={compactNaira(ngn.out)} sub={overdueInvoices ? `${overdueInvoices} overdue invoice${overdueInvoices === 1 ? "" : "s"}` : "nothing overdue"}>
+              {others
+                .filter((a) => Math.abs(a.out) >= 0.5)
+                .map((a) => (
+                  <span key={a.cur} className="text-sm text-slate">
+                    {a.cur} account: {compactMoney(a.out, a.cur)} owed
+                  </span>
+                ))}
+            </Stat>
           </>
         )}
       </div>
@@ -241,7 +256,7 @@ async function Overview() {
         <Panel>
           <h2 className="mb-3 text-lg font-bold">Talent</h2>
           <div className="grid grid-cols-2 gap-3">
-            <Stat label="Live deals" value={deals.count} sub={money ? `${compactNaira(deals.fees)} in fees` : "negotiating to delivering"} />
+            <Stat label="Live deals" value={deals.count} sub={money ? `${compactEach(deals.fees)} in fees` : "negotiating to delivering"} />
             <Stat label="Brands in talks" value={contacts.filter((c) => c.kind === "talent" && c.stage === "talks").length} sub="talent relationships" />
           </div>
         </Panel>

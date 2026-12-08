@@ -1,9 +1,10 @@
 import "server-only";
 import { db } from "../desk/db";
-import { getGeneral, newId } from "./data";
+import { newId } from "./data";
 import { type Asset, type Booked, type BookedLine, type Books, type Budget, catGroup, type Expense, type FinClient, type FinSettings, type Income, addMonth, finance, monthKey } from "./finance-model";
 import { type Invoice, type InvoiceSettings, type InvPayment, blankInvoice, invCalc, invMoney, nextInvNo, payoutFor } from "./invoice-model";
 import { type FieldMap, logActivity, patchRow } from "./sales";
+import { asCur } from "./money";
 import { addDays, lagosToday } from "./work";
 
 // Finance and Invoices data. Callers check access first: the ledger (expenses, income, budgets,
@@ -24,7 +25,7 @@ export async function getFinSettings(): Promise<FinanceSettings> {
   return (rows[0]?.value as FinanceSettings) ?? {};
 }
 
-const NESTED = ["company", "paystack", "targets", "tax", "statements"] as const;
+const NESTED = ["company", "paystack", "targets", "tax", "statements", "accounts"] as const;
 
 /** Merges into the finance settings, one level deep for the grouped ones. */
 export async function patchFinSettings(patch: FinanceSettings, by: number) {
@@ -79,7 +80,7 @@ export async function listIncome(): Promise<Income[]> {
 }
 
 export async function listAssets(): Promise<Asset[]> {
-  const rows = await (await db()).query(`select id, name, cost, ${day("date")} as date, first_month as "firstMonth", life_months as life, notes from hq_fin_assets order by date`);
+  const rows = await (await db()).query(`select id, name, cost, currency, ${day("date")} as date, first_month as "firstMonth", life_months as life, notes from hq_fin_assets order by date`);
   return rows.map((r) => ({ ...r, cost: Number(r.cost), life: num(r.life) }) as Asset);
 }
 
@@ -106,11 +107,11 @@ async function listFinClients(): Promise<FinClient[]> {
  * finance) only invoices count, as in HQ.
  */
 export async function loadBooks(opts: { ledger: boolean }, today = lagosToday()): Promise<Books & { invoices: Invoice[] }> {
-  const [general, settings, invoices, clients] = await Promise.all([getGeneral(), getFinSettings(), listInvoices(), listFinClients()]);
+  const [settings, invoices, clients] = await Promise.all([getFinSettings(), listInvoices(), listFinClients()]);
   const [expenses, income, booked, assets, budgets] = opts.ledger
     ? await Promise.all([listExpenses(), listIncome(), listBooked(), listAssets(), listBudgets()])
     : [[], [], [], [], []];
-  return { today, fx: general.fx ?? {}, settings, expenses, income, invoices, booked, assets, budgets, clients };
+  return { today, settings, expenses, income, invoices, booked, assets, budgets, clients };
 }
 
 /* ── Booked months ───────────────────────────────────────────────────── */
@@ -226,25 +227,26 @@ export async function saveExpense(id: string | null, e: Partial<Expense> & { lif
   let addedAsset = false;
   const saved = (await q.query(`select ${EXP_COLS} from hq_fin_expenses where id = $1`, [eid])).map(toExpense)[0];
   if (saved && catGroup(saved.cat) === "capex") {
-    const general = await getGeneral();
-    const rate = saved.currency === "NGN" ? 1 : Number(general.fx?.[saved.currency as "USD"]) || 0;
-    const cost = rate ? saved.amount * rate : saved.amount;
+    // The asset stays in the currency it was paid in, on that account's register.
+    const cost = saved.amount;
+    const currency = asCur(saved.currency);
     const existing = saved.assetId ? await q.query(`select id, life_months from hq_fin_assets where id = $1`, [saved.assetId]) : [];
     const life = Number(e.life) || Number(existing[0]?.life_months) || 36;
     if (existing[0]) {
-      await q.query(`update hq_fin_assets set name = $2, date = $3::date, cost = $4, life_months = $5, first_month = $6 where id = $1`, [
+      await q.query(`update hq_fin_assets set name = $2, date = $3::date, cost = $4, life_months = $5, first_month = $6, currency = $7 where id = $1`, [
         existing[0].id,
         saved.description,
         saved.date,
         cost,
         life,
         saved.date.slice(0, 7),
+        currency,
       ]);
     } else {
       const aid = newId();
       await q.query(
-        `insert into hq_fin_assets (id, name, cost, date, first_month, life_months, exp_ids) values ($1, $2, $3, $4::date, $5, $6, $7)`,
-        [aid, saved.description, cost, saved.date, saved.date.slice(0, 7), life, [eid]],
+        `insert into hq_fin_assets (id, name, cost, currency, date, first_month, life_months, exp_ids) values ($1, $2, $3, $4, $5::date, $6, $7, $8)`,
+        [aid, saved.description, cost, currency, saved.date, saved.date.slice(0, 7), life, [eid]],
       );
       await q.query(`update hq_fin_expenses set asset_id = $2 where id = $1`, [eid, aid]);
       addedAsset = true;
@@ -319,8 +321,9 @@ export async function saveAsset(id: string | null, a: Partial<Asset>) {
   if (!id) await q.query(`insert into hq_fin_assets (id, name, cost) values ($1, $2, $3)`, [aid, a.name ?? "", a.cost ?? 0]);
   await q.query(
     `update hq_fin_assets set name = coalesce($2, name), cost = coalesce($3, cost), date = coalesce($4::date, date),
-       first_month = coalesce(nullif($5, ''), first_month), life_months = coalesce($6, life_months), notes = coalesce($7, notes) where id = $1`,
-    [aid, a.name ?? null, a.cost ?? null, a.date || null, first, a.life ?? null, a.notes ?? null],
+       first_month = coalesce(nullif($5, ''), first_month), life_months = coalesce($6, life_months), notes = coalesce($7, notes),
+       currency = coalesce($8, currency) where id = $1`,
+    [aid, a.name ?? null, a.cost ?? null, a.date || null, first, a.life ?? null, a.notes ?? null, a.currency ? asCur(a.currency) : null],
   );
   return aid;
 }

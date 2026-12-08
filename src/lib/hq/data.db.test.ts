@@ -98,9 +98,9 @@ describe.skipIf(!usable)("work data in Postgres", () => {
   });
 
   it("merges settings one level deep", async () => {
-    await data.patchGeneral({ monthlyGoal: 100, fx: { USD: 1500 }, workday: { start: "09:00" } }, ada);
-    await data.patchGeneral({ fx: { GBP: 2000 }, workday: { grace: 10 } }, ada);
-    expect(await data.getGeneral()).toEqual({ monthlyGoal: 100, fx: { USD: 1500, GBP: 2000 }, workday: { start: "09:00", grace: 10 } });
+    await data.patchGeneral({ monthlyGoal: 100, workday: { start: "09:00" } }, ada);
+    await data.patchGeneral({ annualGoal: 1200, workday: { grace: 10 } }, ada);
+    expect(await data.getGeneral()).toEqual({ monthlyGoal: 100, annualGoal: 1200, workday: { start: "09:00", grace: 10 } });
   });
 
   it("backs up every table without passwords", async () => {

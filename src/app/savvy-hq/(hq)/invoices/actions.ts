@@ -6,6 +6,7 @@ import { requireModule } from "@/lib/desk/auth";
 import * as fin from "@/lib/hq/finance";
 import { monthName } from "@/lib/hq/finance-model";
 import { type Bank, INV_KINDS, PAY_METHODS, blankInvoice, nextInvNo } from "@/lib/hq/invoice-model";
+import { asCur } from "@/lib/hq/money";
 import { getDeal, getTalent } from "@/lib/hq/talent";
 import { addDays, lagosToday } from "@/lib/hq/work";
 
@@ -19,7 +20,6 @@ const num = (v: unknown) => {
   const n = Number(String(v ?? "").replace(/,/g, ""));
   return Number.isFinite(n) ? n : 0;
 };
-const CURRENCIES = ["NGN", "USD", "GBP", "EUR", "CAD"];
 const KINDS = INV_KINDS.map((k) => k[0]) as string[];
 
 function readInvoice(input: Record<string, unknown>): fin.InvoiceDraft {
@@ -30,7 +30,7 @@ function readInvoice(input: Record<string, unknown>): fin.InvoiceDraft {
     no: text(input.no, 40),
     kind,
     status: ["draft", "sent", "void"].includes(String(input.status)) ? String(input.status) : "draft",
-    currency: CURRENCIES.includes(String(input.currency)) ? String(input.currency) : "NGN",
+    currency: asCur(input.currency),
     issueDate: date(input.issueDate),
     dueDate: date(input.dueDate),
     items: items.slice(0, 60).map((it: Record<string, unknown>) => ({ d: text(it.d, 500), q: num(it.q), p: num(it.p), off: Math.min(100, Math.max(0, num(it.off))) })),
@@ -229,7 +229,7 @@ export async function saveBank(input: Record<string, unknown>): Promise<ActionRe
   const b: Bank = {
     id: text(input.id, 40) || `b${Date.now().toString(36)}`,
     label: text(input.label, 80),
-    currency: CURRENCIES.includes(String(input.currency)) ? String(input.currency) : "NGN",
+    currency: asCur(input.currency),
     bank: text(input.bank, 120),
     name: text(input.name, 200),
     number: text(input.number, 60),

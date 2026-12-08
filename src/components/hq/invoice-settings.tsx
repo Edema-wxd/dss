@@ -5,6 +5,7 @@ import { Plus } from "lucide-react";
 import { removeBank, saveBank, saveInvoiceDetails } from "@/app/savvy-hq/(hq)/invoices/actions";
 import { Button, Field, Panel, btn, fieldClass } from "@/components/desk/ui";
 import { type Bank, type InvoiceSettings, INV_DEFAULTS } from "@/lib/hq/invoice-model";
+import { CURRENCIES } from "@/lib/hq/money";
 import { cn } from "@/lib/utils";
 import { Dialog, Pill, useRun } from "./kit";
 import { NumberInput } from "@/components/ui/number-input";
@@ -79,7 +80,7 @@ export function InvoiceDetails({ s }: { s: InvoiceSettings }) {
             ))}
           </ul>
         ) : (
-          <p className="mb-3 text-sm text-slate">Add each account you get paid into: naira accounts and any domiciliary (USD, GBP, EUR) accounts. Each invoice prints the account for its currency.</p>
+          <p className="mb-3 text-sm text-slate">Add each account you get paid into: naira accounts and any domiciliary (USD, GBP) accounts. Each invoice prints the account for its currency.</p>
         )}
         <Button size="sm" className="mb-5" onClick={() => setBank({ currency: "NGN", name: d.name || INV_DEFAULTS.company })}>
           <Plus className="size-4" aria-hidden /> Add account
@@ -167,7 +168,7 @@ function BankForm({ b, first, onDone }: { b: Partial<Bank>; first: boolean; onDo
       </Field>
       <Field label="Currency">
         <select className={fieldClass} {...bind("currency")}>
-          {["NGN", "USD", "GBP", "EUR", "CAD"].map((c) => (
+          {CURRENCIES.map((c) => (
             <option key={c}>{c}</option>
           ))}
         </select>

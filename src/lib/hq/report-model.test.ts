@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { REP_TYPES, buildReport, defaultReportMonth, delta, kpiMonthPct, repCan, teamScoreMonth } from "./report-model";
 import { reportFixture } from "./report-fixture";
+import { finance } from "./finance-model";
 
 const stats = (r: ReturnType<typeof buildReport>, n = 1) => {
   const s = r.slides[n];
@@ -23,6 +24,18 @@ describe("monthly reports", () => {
     const bars = r.slides.find((s) => s.kind === "bars");
     expect(bars && bars.kind === "bars" && bars.rows.find((x) => x.label === "Workspace, power and internet")?.color).toBe("#C42B3C");
     expect(r.slides.find((s) => s.kind === "notes")).toMatchObject({ blocks: [{ h: "What went well" }, { h: "Watch", items: ["Over budget: Workspace, power and internet."] }, { h: "Next month" }] });
+  });
+  it("finance: adds each other account with money that month, on its own", () => {
+    const base = d.f!.books;
+    const withUsd = { ...base, income: [...base.income, { ...base.income[0], id: "u1", amount: 1500, currency: "USD" }] };
+    const r = buildReport("finance", "2026-10", { ...d, others: [finance(withUsd, "USD"), finance(withUsd, "GBP")] });
+    const titles = r.slides.map((s) => ("title" in s ? s.title : ""));
+    expect(titles).toContain("Dollar account");
+    expect(titles).not.toContain("Pound account");
+    const usd = r.slides.find((s) => s.kind === "stats" && s.title === "The month in numbers (dollar account)");
+    expect(usd && usd.kind === "stats" && usd.items[0]).toMatchObject({ k: "Revenue", v: "US$1.5K" });
+    // the naira figures are untouched by the dollars
+    expect(stats(r)).toMatchObject({ Revenue: "₦900K" });
   });
   it("leaves money out without Finance", () => {
     const r = buildReport("overview", "2026-10", { ...d, f: null });

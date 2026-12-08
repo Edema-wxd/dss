@@ -19,7 +19,8 @@ export async function goalsNow(c: Cycle, seesFinance: boolean) {
   if (!c.goals.length) return out;
   const counts = await plan.sinceCounts(c.start);
   let revenue: number | null = null;
-  if (seesFinance && c.goals.some((g) => g.source === "revenue")) revenue = Math.round(finance(await loadBooks({ ledger: true })).finStats().revNGN);
+  // Revenue goals are in naira, so they follow the naira account.
+  if (seesFinance && c.goals.some((g) => g.source === "revenue")) revenue = Math.round(finance(await loadBooks({ ledger: true }), "NGN").finStats().rev);
   for (const g of c.goals)
     out[g.id] =
       g.source === "newclients"
