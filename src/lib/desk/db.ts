@@ -1,5 +1,5 @@
 import "server-only";
-import { connect } from "../driver";
+import { connect, inWorkers } from "../driver";
 import { ensureCurrentSchema } from "../schema";
 import {
   type Application,
@@ -35,18 +35,30 @@ function sql() {
 }
 
 let ready: Promise<void> | null = null;
+let current = false;
 
-/** Brings the tables up to date on first use, and seeds the default settings without overwriting any. */
-export function ensureSchema() {
-  ready ??= (async () => {
-    const db = sql();
-    if (!(await ensureCurrentSchema(db))) return;
+async function bringUpToDate() {
+  const db = sql();
+  if (await ensureCurrentSchema(db)) {
     const keys = Object.keys(SETTING_DEFAULTS);
     await db.query(
       `insert into vs_settings (key, value) select * from unnest($1::text[], $2::text[]) on conflict (key) do nothing`,
       [keys, keys.map((k) => SETTING_DEFAULTS[k as keyof Settings] ?? "")],
     );
-  })().catch((e) => {
+  }
+  current = true;
+}
+
+/**
+ * Brings the tables up to date on first use, and seeds the default settings without overwriting any.
+ * On Cloudflare Workers each request checks for itself until one has finished: a promise started by
+ * one request can't be awaited by another there, and a request cut short would leave every later
+ * one waiting on a promise that never settles. Elsewhere concurrent first requests share one check.
+ */
+export function ensureSchema(): Promise<void> {
+  if (current) return Promise.resolve();
+  if (inWorkers) return bringUpToDate();
+  ready ??= bringUpToDate().catch((e) => {
     ready = null;
     throw e;
   });

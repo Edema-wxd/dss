@@ -855,10 +855,11 @@ export const SCHEMA_VERSION = (() => {
 })();
 
 export async function applySchema(sql: Sql) {
-  for (const stmt of SCHEMA) await sql.query(stmt);
-  await sql.query(`create table if not exists app_meta (key text primary key, value text not null)`);
-  await sql.query(`insert into app_meta (key, value) values ('schema', $1) on conflict (key) do update set value = excluded.value`, [
-    SCHEMA_VERSION,
+  // one transaction, and on Neon one HTTP call: all of it lands, or none of it
+  await sql.batch([
+    ...SCHEMA.map((stmt): [string] => [stmt]),
+    [`create table if not exists app_meta (key text primary key, value text not null)`],
+    [`insert into app_meta (key, value) values ('schema', $1) on conflict (key) do update set value = excluded.value`, [SCHEMA_VERSION]],
   ]);
 }
 

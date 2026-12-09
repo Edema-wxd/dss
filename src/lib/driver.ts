@@ -10,7 +10,18 @@ import pg from "pg";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Row = Record<string, any>;
-export type Sql = { query: (text: string, params?: unknown[]) => Promise<Row[]> };
+export type Sql = {
+  query: (text: string, params?: unknown[]) => Promise<Row[]>;
+  /** Runs several statements in order, in one transaction (one after another when trying the
+   *  Workers build locally). On Neon that's a single HTTP call, which matters on Cloudflare's free
+   *  plan: a request may make at most 50 outgoing calls. */
+  batch: (statements: [text: string, params?: unknown[]][]) => Promise<void>;
+};
+
+/** Runs statements one after another (the Workers build against a local Postgres). */
+const inOrder = (query: Sql["query"]): Sql["batch"] => async (statements) => {
+  for (const [text, params] of statements) await query(text, params);
+};
 
 const LOCAL_HOST = /@(localhost|127\.0\.0\.1|\[::1\])(:\d+)?\//;
 
@@ -30,22 +41,21 @@ export function describeUrl(url: string) {
 const pools = new Map<string, pg.Pool>();
 
 /** Running inside Cloudflare Workers (the admin build), where a socket can't outlive its request. */
-const inWorkers = typeof navigator !== "undefined" && navigator.userAgent === "Cloudflare-Workers";
+export const inWorkers = typeof navigator !== "undefined" && navigator.userAgent === "Cloudflare-Workers";
 
 export function connect(url: string): Sql {
   if (isLocalUrl(url) && inWorkers) {
     // trying the Workers build locally: one short connection per query, never a shared pool
-    return {
-      query: async (text, params) => {
-        const c = new pg.Client({ connectionString: url });
-        await c.connect();
-        try {
-          return (await c.query(text, params)).rows;
-        } finally {
-          await c.end();
-        }
-      },
+    const query: Sql["query"] = async (text, params) => {
+      const c = new pg.Client({ connectionString: url });
+      await c.connect();
+      try {
+        return (await c.query(text, params)).rows;
+      } finally {
+        await c.end();
+      }
     };
+    return { query, batch: inOrder(query) };
   }
   if (isLocalUrl(url)) {
     let pool = pools.get(url);
@@ -54,10 +64,29 @@ export function connect(url: string): Sql {
       pools.set(url, pool);
     }
     const p = pool;
-    return { query: async (text, params) => (await p.query(text, params)).rows };
+    const query: Sql["query"] = async (text, params) => (await p.query(text, params)).rows;
+    const batch: Sql["batch"] = async (statements) => {
+      const c = await p.connect();
+      try {
+        await c.query("begin");
+        for (const [text, params] of statements) await c.query(text, params);
+        await c.query("commit");
+      } catch (e) {
+        await c.query("rollback").catch(() => {});
+        throw e;
+      } finally {
+        c.release();
+      }
+    };
+    return { query, batch };
   }
   const run = neon(url);
-  return { query: (text, params) => run.query(text, params) as Promise<Row[]> };
+  return {
+    query: (text, params) => run.query(text, params) as Promise<Row[]>,
+    batch: async (statements) => {
+      if (statements.length) await run.transaction(statements.map(([text, params]) => run.query(text, params ?? [])));
+    },
+  };
 }
 
 /** Closes local connections so a script or test run can exit. */
