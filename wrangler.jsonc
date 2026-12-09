@@ -13,5 +13,13 @@
   "vars": { "SITE_URL": "https://savvyhq.digitalsavvystudios.com" },
   // one trigger for every job in vercel.json (see cloudflare/worker.mjs); the free plan allows five
   "triggers": { "crons": ["3,11,17,56 * * * *"] },
-  "observability": { "enabled": true }
+  "observability": {
+    "logs": {
+      "enabled": true,
+      "invocation_logs": true,
+    },
+    "traces": {
+      "enabled": false,
+    },
+  }
 }
