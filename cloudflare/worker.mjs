@@ -1,4 +1,4 @@
-// The Cloudflare Worker for HQ (the admin branch, savvyhq.digitalsavvystudios.com).
+// The Cloudflare Worker for HQ (the admin branch, savvy-hq.digitalsavvystudios.com).
 // Requests go to the OpenNext build of the app. Scheduled runs replace Vercel Cron: one trigger
 // (wrangler.jsonc) fires at every minute a job in vercel.json can run, and each run calls the
 // jobs due at that minute, inside the Worker, with the same "Bearer CRON_SECRET" Vercel sends.
@@ -9,7 +9,7 @@ import { dueJobs } from "../src/lib/cron-match";
 
 export { BucketCachePurge, DOQueueHandler, DOShardedTagCache } from "../.open-next/worker.js";
 
-const SITE = "https://savvyhq.digitalsavvystudios.com";
+const SITE = "https://savvy-hq.digitalsavvystudios.com";
 
 const worker = {
   fetch: app.fetch,

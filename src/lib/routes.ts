@@ -17,8 +17,8 @@ export const loginFor = (path: string) => (isDeskPath(path) ? `${DESK}/login` : 
 export const isHqPath = (path: string) => path === HQ || path.startsWith(`${HQ}/`);
 export const isAreaPath = (path: string) => isHqPath(path) || isDeskPath(path);
 
-/** HQ's own address, savvyhq.digitalsavvystudios.com (savvyhq.localhost to try it locally). */
-export const isHqHost = (host: string | null | undefined) => /^savvyhq\./i.test(host ?? "");
+/** HQ's own address, savvy-hq.digitalsavvystudios.com (savvy-hq.localhost to try it locally). */
+export const isHqHost = (host: string | null | undefined) => /^savvy-hq\./i.test(host ?? "");
 
 /**
  * On HQ's own address every page belongs to HQ: "/" is HQ's home and "/crm" is HQ's CRM. Full

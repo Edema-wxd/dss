@@ -11,7 +11,7 @@ import { HQ, isAreaPath, isHqHost, loginFor, movedFrom, onHqHost } from "@/lib/r
 //
 // The old /admin addresses (bookmarks, and links in emails already sent) move to their new home.
 //
-// HQ also has its own address, savvyhq.digitalsavvystudios.com, where "/" opens HQ and the public
+// HQ also has its own address, savvy-hq.digitalsavvystudios.com, where "/" opens HQ and the public
 // website isn't served: there, page paths are quietly rewritten into /savvy-hq (see onHqHost).
 
 export function proxy(request: NextRequest) {
@@ -41,6 +41,6 @@ export const config = {
     "/session-desk",
     "/session-desk/:path*",
     // every page on HQ's own address, but not Next's built files
-    { source: "/((?!_next/static|_next/image).*)", has: [{ type: "host", value: "savvyhq\\..*" }] },
+    { source: "/((?!_next/static|_next/image).*)", has: [{ type: "host", value: "savvy-hq\\..*" }] },
   ],
 };

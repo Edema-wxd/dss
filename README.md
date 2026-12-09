@@ -65,7 +65,7 @@ The old `/admin` addresses redirect to these.
 
 - `main`: Vercel production, www.digitalsavvystudios.com.
 - `dev`: Vercel, dev.digitalsavvystudios.com, for testing.
-- `admin`: Cloudflare Workers (free plan), savvyhq.digitalsavvystudios.com, where HQ opens at `/`.
+- `admin`: Cloudflare Workers (free plan), savvy-hq.digitalsavvystudios.com, where HQ opens at `/`.
 
 The Cloudflare build comes from the same code with `DSS_TARGET=cloudflare` (see `next.config.ts`). It has to stay under the free plan's 3 MB compressed limit, so on that build:
 - PDFs are made in the browser.

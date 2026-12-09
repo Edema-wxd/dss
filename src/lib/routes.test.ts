@@ -28,8 +28,9 @@ describe("HQ and the Session Desk", () => {
   });
 
   it("opens HQ on its own address, leaving full paths and files alone", () => {
-    expect(isHqHost("savvyhq.digitalsavvystudios.com")).toBe(true);
-    expect(isHqHost("savvyhq.localhost:3000")).toBe(true);
+    expect(isHqHost("savvy-hq.digitalsavvystudios.com")).toBe(true);
+    expect(isHqHost("savvy-hq.localhost:3000")).toBe(true);
+    expect(isHqHost("savvyhq.digitalsavvystudios.com")).toBe(false);
     expect(isHqHost("www.digitalsavvystudios.com")).toBe(false);
     expect(isHqHost(null)).toBe(false);
     expect(onHqHost("/")).toBe("/savvy-hq");
