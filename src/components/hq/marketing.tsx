@@ -46,7 +46,7 @@ import { type AdRatios, adRatios, roasByCur } from "@/lib/hq/money-filter";
 import { label } from "@/lib/hq/sales-model";
 import { addDays, compactEach, relDay } from "@/lib/hq/work";
 import { cn } from "@/lib/utils";
-import { TrendChart } from "./charts";
+import { TrendChart } from "./charts-lazy";
 import { Bar, Dialog, EmptyNote, Pill, useRun } from "./kit";
 import type { WorkProps } from "./tasks";
 import { NumberInput } from "@/components/ui/number-input";

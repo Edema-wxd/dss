@@ -1,19 +1,20 @@
-import "server-only";
-import path from "node:path";
-import { Document, Font, Image, Page, StyleSheet, Text, View, renderToBuffer } from "@react-pdf/renderer";
+import { Document, Font, Image, Page, StyleSheet, Text, View, pdf } from "@react-pdf/renderer";
 import type { Report, Slide } from "./report-model";
 
-// A filed report as a 16:9 slide deck (HQ's reportPdf), made on the server. Amounts print with
+// A filed report as a 16:9 slide deck (HQ's reportPdf), made in the browser
+// (so the server, a small Cloudflare Worker, carries no PDF code). Amounts print with
 // "NGN" instead of the naira sign, which the PDF font doesn't draw reliably.
 
-const FONTS = path.join(process.cwd(), "src/assets/fonts");
-let registered = false;
-function fonts() {
-  if (registered) return;
-  Font.register({ family: "Poppins", fonts: [{ src: path.join(FONTS, "poppins-latin-400-normal.woff") }, { src: path.join(FONTS, "poppins-latin-700-normal.woff"), fontWeight: 700 }] });
+// Fonts and the logo load from the site's public folder: "" (same site) in the browser, or a
+// folder on disk in the tests.
+let registered: string | null = null;
+function fonts(base: string) {
+  if (registered === base) return;
+  Font.register({ family: "Poppins", fonts: [{ src: `${base}/fonts/poppins-latin-400-normal.woff` }, { src: `${base}/fonts/poppins-latin-700-normal.woff`, fontWeight: 700 }] });
   Font.registerHyphenationCallback((w) => [w]);
-  registered = true;
+  registered = base;
 }
+let assets = "";
 
 const INK = "#0d0d10";
 const PAPER = "#f6f1ea";
@@ -22,7 +23,7 @@ const SLATE = "#5b5b66";
 const LIME = "#d7f55a";
 const W = 960;
 const H = 540;
-const LOGO = () => path.join(process.cwd(), "public/images/iconmark-pink.png");
+const LOGO = () => `${assets}/images/iconmark-pink.png`;
 const t = (s: string) => s.replace(/₦/g, "NGN ");
 const STAT_TINTS = ["#ffffff", "#eceef8", "#fde2ec", "#eef6d5"];
 
@@ -191,9 +192,10 @@ function Deck({ r }: { r: Report }) {
   );
 }
 
-export async function reportPdf(r: Report) {
-  fonts();
-  return renderToBuffer(<Deck r={r} />);
+export async function reportPdf(r: Report, base = ""): Promise<Blob> {
+  fonts(base);
+  assets = base;
+  return pdf(<Deck r={r} />).toBlob();
 }
 
 export const reportFileName = (r: Pick<Report, "type" | "month">) => `DSS-${r.type}-report-${r.month}.pdf`;

@@ -47,3 +47,6 @@ next-env.d.ts
 # HQ data exports hold client revenue, finances and staff details: never commit them
 hq-database-export*.json
 /data/
+.open-next
+.wrangler
+.dev.vars*

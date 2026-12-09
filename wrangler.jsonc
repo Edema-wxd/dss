@@ -1,0 +1,17 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // HQ on Cloudflare Workers (free plan): the admin branch at savvyhq.digitalsavvystudios.com.
+  // Build and run locally: npm run preview:cloudflare. Deploy: npm run deploy:cloudflare.
+  // Secrets (DATABASE_URL, SMTP_*, CRON_SECRET, HQ_LINK_SECRET, UPLOADTHING_TOKEN, VAPID_*,
+  // GOOGLE_*, KIT_API_KEY) are set with `npx wrangler secret put NAME`, never in this file.
+  "name": "dss-hq",
+  "main": "cloudflare/worker.mjs",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
+  "services": [{ "binding": "WORKER_SELF_REFERENCE", "service": "dss-hq" }],
+  "vars": { "SITE_URL": "https://savvyhq.digitalsavvystudios.com" },
+  // one trigger for every job in vercel.json (see cloudflare/worker.mjs); the free plan allows five
+  "triggers": { "crons": ["3,11,17,56 * * * *"] },
+  "observability": { "enabled": true }
+}

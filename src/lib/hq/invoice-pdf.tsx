@@ -1,19 +1,19 @@
-import "server-only";
-import path from "node:path";
-import { Document, Font, Image, Page, StyleSheet, Text, View, renderToBuffer } from "@react-pdf/renderer";
+import { Document, Font, Image, Page, StyleSheet, Text, View, pdf } from "@react-pdf/renderer";
 import { type Invoice, type InvoiceSettings, INV_DEFAULTS, bankFor, invCalc, invStatus, paystackFor } from "./invoice-model";
 
-// The invoice PDF, made on the server. Same layout as the on-screen page (invoice-paper.tsx).
+// The invoice PDF, made in the browser (so the server, a small Cloudflare Worker, carries no PDF code). Same layout as the on-screen page (invoice-paper.tsx).
 // Amounts print with the currency code (NGN 714,875): the PDF font has no reliable naira sign.
 
-const FONTS = path.join(process.cwd(), "src/assets/fonts");
-let registered = false;
-function fonts() {
-  if (registered) return;
-  Font.register({ family: "Poppins", fonts: [{ src: path.join(FONTS, "poppins-latin-400-normal.woff") }, { src: path.join(FONTS, "poppins-latin-700-normal.woff"), fontWeight: 700 }] });
+// Fonts and the logo load from the site's public folder: "" (same site) in the browser, or a
+// folder on disk in the tests.
+let registered: string | null = null;
+function fonts(base: string) {
+  if (registered === base) return;
+  Font.register({ family: "Poppins", fonts: [{ src: `${base}/fonts/poppins-latin-400-normal.woff` }, { src: `${base}/fonts/poppins-latin-700-normal.woff`, fontWeight: 700 }] });
   Font.registerHyphenationCallback((w) => [w]);
-  registered = true;
+  registered = base;
 }
+let assets = "";
 
 const INK = "#0d0d10";
 const SLATE = "#5b5b66";
@@ -67,7 +67,7 @@ function InvoiceDoc({ i, s, today }: { i: Invoice; s: InvoiceSettings; today: st
         <View style={st.head}>
           <View style={st.brand}>
             {/* eslint-disable-next-line jsx-a11y/alt-text -- react-pdf Image has no alt */}
-            <Image src={path.join(process.cwd(), "public/images/iconmark-pink.png")} style={st.logo} />
+            <Image src={`${assets}/images/iconmark-pink.png`} style={st.logo} />
             <View>
               <Text style={{ fontSize: 12, fontWeight: 700 }}>Digital Savvy Studios</Text>
               <Text style={{ fontSize: 7.5, color: "#c9c9cf" }}>Excellence, made visible</Text>
@@ -220,9 +220,10 @@ function InvoiceDoc({ i, s, today }: { i: Invoice; s: InvoiceSettings; today: st
   );
 }
 
-export async function invoicePdf(i: Invoice, s: InvoiceSettings, today: string) {
-  fonts();
-  return renderToBuffer(<InvoiceDoc i={i} s={s} today={today} />);
+export async function invoicePdf(i: Invoice, s: InvoiceSettings, today: string, base = ""): Promise<Blob> {
+  fonts(base);
+  assets = base;
+  return pdf(<InvoiceDoc i={i} s={s} today={today} />).toBlob();
 }
 
 /** "DSS-INV-2026-001-Acme-Ltd.pdf" */

@@ -60,3 +60,23 @@ The old `/admin` addresses redirect to these.
 - **Kit subscribers**: everyone who asks for the checklist is also added to Kit and tagged
   "Launch Visibility Checklist". Set `KIT_API_KEY` (a Kit v4 API key) and optionally
   `KIT_CHECKLIST_TAG_ID`. Without the key the checklist still sends and Kit is skipped.
+
+## Where each branch runs
+
+- `main`: Vercel production, www.digitalsavvystudios.com.
+- `dev`: Vercel, dev.digitalsavvystudios.com, for testing.
+- `admin`: Cloudflare Workers (free plan), savvyhq.digitalsavvystudios.com, where HQ opens at `/`.
+
+The Cloudflare build comes from the same code with `DSS_TARGET=cloudflare` (see `next.config.ts`). It has to stay under the free plan's 3 MB compressed limit, so on that build:
+- PDFs are made in the browser.
+- nodemailer is swapped for `worker-mailer`.
+- Cache Components are off.
+
+Commands:
+- `npm run preview:cloudflare` builds it and runs it locally. Put local settings in `.dev.vars`.
+- `npm run deploy:cloudflare` deploys it.
+- `npx wrangler deploy --dry-run --outdir /tmp/w` checks the size.
+
+Scheduled jobs come from `vercel.json` on both hosts. On Cloudflare, one trigger in `wrangler.jsonc` runs whichever jobs are due (`cloudflare/worker.mjs`). Set secrets with `npx wrangler secret put NAME`.
+
+Files (chat attachments, and the latest copy of each invoice and report PDF) are kept on UploadThing when `UPLOADTHING_TOKEN` is set.

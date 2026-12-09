@@ -10,7 +10,9 @@ import { cn } from "@/lib/utils";
 // quiet, and every chart has a hover readout. Colours: revenue blue, costs orange, net profit deep
 // pink, checked as a set for colour-blind safety.
 
-export const CHART = { blue: "#5568AF", orange: "#F37826", profit: "#B8114A", grid: "rgba(13,13,16,0.08)", axis: "#6b6875" } as const;
+import { CHART } from "./chart-colors";
+
+export { CHART };
 
 const axisTick = { fill: CHART.axis, fontSize: 11 };
 

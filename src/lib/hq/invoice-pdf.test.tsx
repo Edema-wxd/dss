@@ -1,4 +1,5 @@
 import { writeFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Invoice } from "./invoice-model";
 import { invoiceFileName, invoicePdf } from "./invoice-pdf";
@@ -12,9 +13,13 @@ const inv: Invoice = {
   payments: [{ amt: 100000, wht: 0, date: "2026-11-20", method: "Bank transfer", note: "" }], sentAt: "", createdAt: "",
 };
 
+// the browser loads fonts and the logo from the site; the tests read them from public/
+const PUBLIC = path.join(process.cwd(), "public");
+
 describe("invoice PDF", () => {
   it("renders an A4 PDF with the naira font", async () => {
-    const buf = await invoicePdf(inv, { company: { name: "Digital Savvy Studios", rc: "RC-TEST" }, banks: [{ id: "b1", label: "Main", currency: "NGN", bank: "Test Bank", name: "Digital Savvy Studios", number: "0123456789", extraLabel: "", extra: "", isDefault: true }], paystack: { link: "https://paystack.test/dss" } }, "2026-11-19");
+    const blob = await invoicePdf(inv, { company: { name: "Digital Savvy Studios", rc: "RC-TEST" }, banks: [{ id: "b1", label: "Main", currency: "NGN", bank: "Test Bank", name: "Digital Savvy Studios", number: "0123456789", extraLabel: "", extra: "", isDefault: true }], paystack: { link: "https://paystack.test/dss" } }, "2026-11-19", PUBLIC);
+    const buf = Buffer.from(await blob.arrayBuffer());
     expect(buf.subarray(0, 5).toString()).toBe("%PDF-");
     expect(buf.length).toBeGreaterThan(5000);
     if (process.env.PDF_OUT) writeFileSync(process.env.PDF_OUT, buf);

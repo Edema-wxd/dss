@@ -6,14 +6,30 @@ import { fileReport, rebuildReport } from "@/app/savvy-hq/(hq)/reports/actions";
 import { Button, Field, btn, fieldClass, useToast } from "@/components/desk/ui";
 import { addMonth, monthName } from "@/lib/hq/finance-model";
 import { REP_TYPES, type RepType, defaultReportMonth } from "@/lib/hq/report-model";
+import { downloadReportPdf } from "@/lib/hq/pdf-download";
 import type { ReportRow } from "@/lib/hq/reports";
 import { cn } from "@/lib/utils";
 import { Dialog, EmptyNote, Pill, useRun } from "./kit";
 
 // The report archive, and the "Monthly report" button every dashboard carries.
 
-const pdfHref = (type: string, m: string) => `/savvy-hq/reports/${type}_${m}/pdf`;
 const shortD = (iso: string) => (iso ? new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "Africa/Lagos" }) : "");
+
+/** Makes the filed report's slides into a PDF in the browser and downloads it. */
+function SlidesButton({ type, month }: { type: string; month: string }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const go = async () => {
+    setBusy(true);
+    await downloadReportPdf(type, month).catch((e: Error) => toast(e.message));
+    setBusy(false);
+  };
+  return (
+    <Button size="sm" tone="primary" disabled={busy} onClick={go}>
+      <Download className="size-3.5" aria-hidden /> {busy ? "Making the PDF…" : "Slides PDF"}
+    </Button>
+  );
+}
 
 /** Builds a report, files it when the person can, then downloads the slides. */
 function ReportForm({ types, type, month, today, onDone }: { types: RepType[]; type?: string; month?: string; today: string; onDone: () => void }) {
@@ -25,10 +41,10 @@ function ReportForm({ types, type, month, today, onDone }: { types: RepType[]; t
   const submit = async () => {
     setBusy(true);
     const r = await fileReport(t, m);
-    setBusy(false);
-    if (!r.ok) return toast(r.error);
+    if (!r.ok) return setBusy(false), toast(r.error);
     toast(`${r.message} Building the slides…`);
-    window.location.assign(pdfHref(t, m));
+    await downloadReportPdf(t, m).catch((e: Error) => toast(e.message));
+    setBusy(false);
     onDone();
   };
   return (
@@ -115,9 +131,7 @@ export function ReportsView({ reports, types, today }: { reports: ReportRow[]; t
                         </span>
                       </div>
                       <div className="flex flex-wrap gap-2">
-                        <a href={pdfHref(r.type, r.month)} className={cn(btn.base, btn.sm, btn.primary)}>
-                          <Download className="size-3.5" aria-hidden /> Slides PDF
-                        </a>
+                        <SlidesButton type={r.type} month={r.month} />
                         <Button
                           size="sm"
                           tone="ghost"

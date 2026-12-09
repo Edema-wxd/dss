@@ -30,6 +30,7 @@ import {
   nextInvNo,
 } from "@/lib/hq/invoice-model";
 import { CURRENCIES, type CurTotals, money, moneyEach } from "@/lib/hq/money";
+import { downloadInvoicePdf } from "@/lib/hq/pdf-download";
 import { addDays, longDate } from "@/lib/hq/work";
 import { cn } from "@/lib/utils";
 import { InvoicePaper } from "./invoice-paper";
@@ -373,6 +374,12 @@ function Editor({ inv, p, onDone, onPay }: { inv: Invoice; p: InvoicesProps; onD
   const toast = useToast();
   const [i, setI] = useState<Invoice>(inv);
   const [removed, setRemoved] = useState<number[]>([]);
+  const [making, setMaking] = useState(false);
+  const downloadPdf = async () => {
+    setMaking(true);
+    await downloadInvoicePdf(inv.id).catch((e: Error) => toast(e.message));
+    setMaking(false);
+  };
   const shown: Invoice = { ...i, payments: i.payments.filter((_, n) => !removed.includes(n)) };
   const st = inv.id ? invStatus(inv, p.today) : "draft";
   const c = invCalc(shown);
@@ -670,9 +677,9 @@ function Editor({ inv, p, onDone, onPay }: { inv: Invoice; p: InvoicesProps; onD
           )}
           <Button onClick={copy}>Copy message</Button>
           {inv.id ? (
-            <a href={`/savvy-hq/invoices/${inv.id}/pdf`} className={cn(btn.base, btn.plain)}>
-              <Download className="size-4" aria-hidden /> Download PDF
-            </a>
+            <Button disabled={making} onClick={downloadPdf}>
+              <Download className="size-4" aria-hidden /> {making ? "Making the PDF…" : "Download PDF"}
+            </Button>
           ) : (
             <span className="self-center text-xs text-slate">Save it to download the PDF.</span>
           )}

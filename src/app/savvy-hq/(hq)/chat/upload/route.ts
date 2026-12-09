@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { currentUser } from "@/lib/desk/auth";
 import { canUse } from "@/lib/hq/access";
 import { MAX_FILE, filesOn, okType, putFile } from "@/lib/hq/storage";
@@ -15,8 +14,6 @@ export async function POST(req: Request) {
   if (file.size > MAX_FILE) return Response.json({ error: `${file.name} is over 4 MB.` }, { status: 413 });
   const type = file.type || "application/octet-stream";
   if (!okType(type)) return Response.json({ error: `${file.name}: that file type can't be shared here.` }, { status: 415 });
-  const ext = (file.name.match(/\.[a-z0-9]{1,8}$/i)?.[0] ?? "").toLowerCase();
-  const key = `chat/${new Date().toISOString().slice(0, 7)}/${randomBytes(16).toString("base64url")}${ext}`;
-  await putFile(key, new Uint8Array(await file.arrayBuffer()), type);
+  const key = await putFile(new Uint8Array(await file.arrayBuffer()), file.name.slice(0, 200), type);
   return Response.json({ key, name: file.name.slice(0, 200), type, size: file.size });
 }

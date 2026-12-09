@@ -29,7 +29,24 @@ export function describeUrl(url: string) {
 
 const pools = new Map<string, pg.Pool>();
 
+/** Running inside Cloudflare Workers (the admin build), where a socket can't outlive its request. */
+const inWorkers = typeof navigator !== "undefined" && navigator.userAgent === "Cloudflare-Workers";
+
 export function connect(url: string): Sql {
+  if (isLocalUrl(url) && inWorkers) {
+    // trying the Workers build locally: one short connection per query, never a shared pool
+    return {
+      query: async (text, params) => {
+        const c = new pg.Client({ connectionString: url });
+        await c.connect();
+        try {
+          return (await c.query(text, params)).rows;
+        } finally {
+          await c.end();
+        }
+      },
+    };
+  }
   if (isLocalUrl(url)) {
     let pool = pools.get(url);
     if (!pool) {

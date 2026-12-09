@@ -53,7 +53,7 @@ import {
 } from "@/lib/hq/finance-model";
 import { CUR_NAMES, type Cur, cell, curSymbol, money } from "@/lib/hq/money";
 import { addDays, compactMoney } from "@/lib/hq/work";
-import { CHART, ColumnChart, Sparkline } from "./charts";
+import { CHART, ColumnChart, Sparkline } from "./charts-lazy";
 import { cn } from "@/lib/utils";
 import { Bar, CardHead, Dialog, EmptyNote, Pill, useRun } from "./kit";
 import { NumberInput } from "@/components/ui/number-input";

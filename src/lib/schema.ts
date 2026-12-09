@@ -838,6 +838,11 @@ const HQ = [
   )`,
   /* a task made from a tactic ticks that tactic's week when it's done */
   `alter table hq_tasks add column if not exists tactic_week integer`,
+  // the latest PDF made in the browser, kept on UploadThing
+  `alter table hq_fin_invoices add column if not exists pdf_key text not null default ''`,
+  `alter table hq_fin_invoices add column if not exists pdf_url text not null default ''`,
+  `alter table hq_reports add column if not exists pdf_key text not null default ''`,
+  `alter table hq_reports add column if not exists pdf_url text not null default ''`,
 ];
 
 export const SCHEMA: readonly string[] = [...DESK, ...PEOPLE, ...HQ];

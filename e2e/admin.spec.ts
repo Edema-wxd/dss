@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { type Page, expect, test } from "@playwright/test";
 import { E2E_CRON_SECRET, E2E_DATABASE_URL, E2E_LINK_SECRET } from "../playwright.config";
 import { connect, disconnect } from "../src/lib/driver";
@@ -622,12 +623,13 @@ test("invoices: add a bank account, raise an invoice, send it and record a part 
   await expect(page.getByText("Payment recorded. ₦100,000 left.")).toBeVisible();
   await expect(card).toContainText("Part paid");
 
-  // the PDF is made on the server
+  // the PDF is made in the browser
   await card.click();
-  const href = await page.getByRole("dialog").getByRole("link", { name: "Download PDF" }).getAttribute("href");
-  const pdf = await page.request.get(href!);
-  expect(pdf.headers()["content-type"]).toBe("application/pdf");
-  expect((await pdf.body()).subarray(0, 5).toString()).toBe("%PDF-");
+  const download = page.waitForEvent("download");
+  await page.getByRole("dialog").getByRole("button", { name: "Download PDF" }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toMatch(/-Brandco-Test\.pdf$/);
+  expect(readFileSync((await file.path())!).subarray(0, 5).toString()).toBe("%PDF-");
 });
 
 test("an Admin gets Invoices but not Finance", async ({ page }) => {
@@ -658,10 +660,11 @@ test("reports: last month is filed on its own, and any report downloads as slide
   await expect(page.getByRole("heading", { name: "Report archive" })).toBeVisible();
   // opening the archive files last month's seven reports
   await expect(page.getByText("filed automatically")).toHaveCount(7);
-  const href = await page.getByRole("link", { name: "Slides PDF" }).first().getAttribute("href");
-  const pdf = await page.request.get(href!);
-  expect(pdf.headers()["content-type"]).toBe("application/pdf");
-  expect((await pdf.body()).subarray(0, 5).toString()).toBe("%PDF-");
+  const slides = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Slides PDF" }).first().click();
+  const deck = await slides;
+  expect(deck.suggestedFilename()).toMatch(/^DSS-\w+-report-\d{4}-\d{2}\.pdf$/);
+  expect(readFileSync((await deck.path())!).subarray(0, 5).toString()).toBe("%PDF-");
 
   await page.goto("/savvy-hq/crm");
   await page.getByRole("button", { name: "Monthly report" }).click();
