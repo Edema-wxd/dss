@@ -372,6 +372,13 @@ const TABLES: Partial<Record<TabName, string>> = {
  * wording, blanks where Savvy HQ keeps a default) and those would read as edits. Nothing is written
  * to Google, and the sync's memory is cleared afterwards, so the first real sync starts fresh.
  */
+/** Every tab of the live Records sheet, read exactly as a sync reads it. Writes nothing to Google. */
+export async function readRecordsSheet(): Promise<Record<string, Cell[][]>> {
+  const id = process.env.HQ_RECORDS_SHEET_ID;
+  if (!id) throw new Error("HQ_RECORDS_SHEET_ID isn't set.");
+  return sheetIO(id).read(TAB_NAMES.map((t) => `${q(t)}!A1:Z`));
+}
+
 export async function adoptSheetCopy(copy: Record<string, Cell[][]>, opts: { edits?: boolean } = {}): Promise<SyncReport & { added: number }> {
   const sql = await db();
   const by = (await ownerId()) ?? 0;
