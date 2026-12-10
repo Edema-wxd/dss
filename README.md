@@ -260,6 +260,7 @@ On Cloudflare every query is one outgoing call, and a request may make at most 5
 
 - `npm run hq:import -- <hq-database-export.json> --dry-run` shows what an export from the old claude.ai HQ would write. Run it again with `--yes` to write to a Neon database. It refuses to write while any document in the export has no table (`--allow-unmapped` overrides).
 - `npm run hq:adopt-sheet -- --live` then adds rows that exist only in the live Records sheet. Leave `--edits` off when the export and sheet hold the same data.
+- These are for an empty or new database. Production was loaded on 2026-12-10; re-running the import there overwrites later edits with the export's values.
 - Keep exports and sheet copies **outside** the repository and delete them when done. They hold client revenue under NDA and the books.
 
 ---
@@ -388,13 +389,9 @@ Status at handover (December 2026).
 
 ### Hosting and data
 
-- [ ] **Production data cutover.** Production Neon (used by the HQ Worker) is missing the HQ records, such as finance and talent. They were only ever imported into the dev database. To fix it:
-  1. Take a Neon backup branch of production.
-  2. With production's URL in `.env.local`, run `npm run hq:import -- <export> --dry-run`, then again with `--yes`.
-  3. Run `npm run hq:adopt-sheet -- --live`.
-  4. Point `.env.local` back at dev.
+- [x] **Production data cutover** (done 2026-12-10). The claude.ai HQ export of 2026-11-19 was imported into production Neon, then the Records sheet rows were adopted and synced. Every row in the export, and in the Owner backup of 2026-12-07, is in production. Two people brought over by the import were then removed from the team on purpose.
 
-  The alternative is copying the dev database over production. Note that dev has test records mixed in.
+  **Don't run the import against production again.** It overwrites existing rows with the export's values and brings back the removed people.
 - [ ] **Remaining Cloudflare secrets.** Only `DATABASE_URL` is set on `dss-hq`. Add the rest from [Settings and secrets](#settings-and-secrets) as type Secret: `HQ_LINK_SECRET`, `UPLOADTHING_TOKEN`, the `SMTP_*` set, the VAPID pair, and the Google service account with `HQ_RECORDS_SHEET_ID`.
 - [ ] **Set `CRON_SECRET` on the Worker.** The scheduled jobs belong to `admin`, but the Worker doesn't have the secret yet, so **no jobs run anywhere** today.
 - [ ] **Cloudflare Workers Builds keeps failing** on pushes to `admin` without a reason shown on GitHub. Deploying from a terminal works. Read the build log in the Cloudflare dashboard and fix the cause.
@@ -434,7 +431,7 @@ Status at handover (December 2026).
 | --- | --- |
 | "This page couldn't load", and the host logs show `password authentication failed for user 'neondb_owner'` | The database password was reset in Neon. Copy the new connection string into that host's `DATABASE_URL`, then redeploy (Vercel) or re-put the secret (Cloudflare). |
 | "The desk isn't connected yet" | `DATABASE_URL` isn't set on that host. |
-| Signed in, but HQ has no finance, talent or other records | That database was never loaded. See the production data cutover in [Unfinished work](#unfinished-work). |
+| Signed in, but HQ has no finance, talent or other records | That database was never loaded. Production was loaded on 2026-12-10, so this means a new or reset database (dev, or a local copy). See [Loading data](#loading-data). |
 | Team page says the Google Sheet isn't set up | The `GOOGLE_*` variables or `HQ_RECORDS_SHEET_ID` are missing on that host, or the sheet isn't shared with the service account. |
 | Every request on the Worker returns 500 after the first | The build ran without `DSS_TARGET=cloudflare`, so Cache Components were on. Build with `npm run build:cloudflare`. |
 | Error 1102 on the Worker | A request went over the free plan's CPU limit. Find the page in the Worker logs and reduce its work. |
