@@ -17,9 +17,11 @@ const io: SheetIO = {
   clear: async (ranges) => {
     for (const r of ranges) book[tabOf(r)] = (book[tabOf(r)] ?? []).slice(0, 1);
   },
-  write: async (range, values) => {
-    const tab = tabOf(range);
-    book[tab] = tab === "Read me" ? values : [...(book[tab] ?? []).slice(0, 1), ...structuredClone(values)];
+  writeAll: async (data) => {
+    for (const { range, values } of data) {
+      const tab = tabOf(range);
+      book[tab] = tab === "Read me" ? values : [...(book[tab] ?? []).slice(0, 1), ...structuredClone(values)];
+    }
   },
 };
 const rowOf = (tab: string, find: (r: Cell[]) => boolean) => book[tab].slice(1).find(find)!;

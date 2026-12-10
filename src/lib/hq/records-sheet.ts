@@ -45,7 +45,8 @@ const HEADERS = "#headers";
 export type SheetIO = {
   read: (ranges: string[]) => Promise<Record<string, Cell[][]>>;
   clear: (ranges: string[]) => Promise<unknown>;
-  write: (range: string, values: Cell[][]) => Promise<unknown>;
+  /** Writes every range in one call. */
+  writeAll: (data: { range: string; values: Cell[][] }[]) => Promise<unknown>;
 };
 
 export const sheetIO = (spreadsheetId: string): SheetIO => {
@@ -53,7 +54,7 @@ export const sheetIO = (spreadsheetId: string): SheetIO => {
   return {
     read: (ranges) => readSheetRanges(spreadsheetId, ranges, { raw: true }),
     clear: (ranges) => w.clear(ranges),
-    write: (range, values) => w.write(range, values as (string | number)[][]),
+    writeAll: (data) => w.writeAll(data as { range: string; values: (string | number)[][] }[]),
   };
 };
 
@@ -280,13 +281,12 @@ export async function syncRecordsSheet(io: SheetIO): Promise<SyncReport> {
       }
     }
 
-    /* 2. HQ back into the sheet */
-    hq = await loadHq();
+    /* 2. HQ back into the sheet. Every tab is cleared in one call and written in one more, because
+       the Cloudflare free plan allows 50 outside calls per request, database queries included. */
+    if (report.created || report.updated) hq = await loadHq();
     const written: Record<string, Cell[][]> = {};
     for (const tab of FULL_TABS) {
       if (skipped.has(tab)) continue;
-      await io.clear([`${q(tab)}!A2:Z`]);
-      await io.write(`${q(tab)}!A2`, hq.rows[tab]);
       written[tab] = hq.rows[tab];
     }
     for (const tab of LEDGER_TABS) {
@@ -296,26 +296,28 @@ export async function syncRecordsSheet(io: SheetIO): Promise<SyncReport> {
       const kept = ((sheet[tab] ?? []) as Cell[][]).slice(1).filter((r) => String(r[0] ?? "").trim());
       const seen = new Set(kept.map((r) => String(r[0]).trim()));
       const rows = [...kept.map((r) => byId.get(String(r[0]).trim()) ?? r), ...hq.rows[tab].filter((r) => !seen.has(String(r[0])))];
-      await io.clear([`${q(tab)}!A2:Z`]);
-      await io.write(`${q(tab)}!A2`, rows);
       written[tab] = rows;
     }
-    await io.write(`${q("Read me")}!B4`, [[lagosStamp()]]);
+    const tabs = Object.keys(written) as TabName[];
+    if (tabs.length) await io.clear(tabs.map((tab) => `${q(tab)}!A2:Z`));
+    await io.writeAll([...tabs.map((tab) => ({ range: `${q(tab)}!A2`, values: written[tab] })), { range: `${q("Read me")}!B4`, values: [[lagosStamp()]] }]);
 
-    /* 3. remember what the sheet now holds */
-    for (const tab of Object.keys(written) as TabName[]) {
+    /* 3. remember what the sheet now holds, in one transaction */
+    const remember: [string, unknown[]][] = [];
+    for (const tab of tabs) {
       const headers = ((sheet[tab] ?? [])[0] ?? []).map((h) => String(h ?? "").trim());
-      await sql.query(`delete from hq_sheet_rows where tab = $1`, [tab]);
+      remember.push([`delete from hq_sheet_rows where tab = $1`, [tab]]);
       const rows = [[HEADERS, headers] as const, ...written[tab].map((r) => [String(r[0]), r] as const)];
       for (let i = 0; i < rows.length; i += 500) {
         const chunk = rows.slice(i, i + 500);
-        await sql.query(`insert into hq_sheet_rows (tab, row_id, cells) select $1, x.id, x.cells from jsonb_to_recordset($2::jsonb) as x(id text, cells jsonb) on conflict do nothing`, [
-          tab,
-          JSON.stringify(chunk.map(([id, cells]) => ({ id, cells }))),
+        remember.push([
+          `insert into hq_sheet_rows (tab, row_id, cells) select $1, x.id, x.cells from jsonb_to_recordset($2::jsonb) as x(id text, cells jsonb) on conflict do nothing`,
+          [tab, JSON.stringify(chunk.map(([id, cells]) => ({ id, cells })))],
         ]);
       }
       report.rows[tab] = written[tab].length;
     }
+    if (remember.length) await sql.batch(remember);
     await saveStatus(report);
     return report;
   } catch (e) {
@@ -423,7 +425,7 @@ export async function adoptSheetCopy(copy: Record<string, Cell[][]>, opts: { edi
         JSON.stringify(rows.slice(i, i + 500).map(([id, cells]) => ({ id, cells }))),
       ]);
   }
-  const quiet: SheetIO = { read: async () => structuredClone(copy), clear: async () => ({}), write: async () => ({}) };
+  const quiet: SheetIO = { read: async () => structuredClone(copy), clear: async () => ({}), writeAll: async () => ({}) };
   const report = await syncRecordsSheet(quiet);
   await sql.query(`delete from hq_sheet_rows`);
   await sql.query(`delete from hq_settings where key = 'sheet_sync'`);
