@@ -104,6 +104,11 @@ export const sheetWriter = (spreadsheetId: string) => ({
   clear: (ranges: string[]) => sheetCall(spreadsheetId, "/values:batchClear", "POST", { ranges }),
   write: (range: string, values: (string | number)[][]) =>
     values.length ? sheetCall(spreadsheetId, `/values/${encodeURIComponent(range)}?valueInputOption=RAW`, "PUT", { range, values }) : Promise.resolve({}),
+  /** Several ranges in one call, so a big sync stays inside Cloudflare's per-request call limit. */
+  writeAll: (data: { range: string; values: (string | number)[][] }[]) => {
+    const some = data.filter((d) => d.values.length);
+    return some.length ? sheetCall(spreadsheetId, "/values:batchUpdate", "POST", { valueInputOption: "RAW", data: some }) : Promise.resolve({});
+  },
   append: (range: string, values: (string | number)[][]) =>
     values.length ? sheetCall(spreadsheetId, `/values/${encodeURIComponent(range)}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, "POST", { values }) : Promise.resolve({}),
 });
