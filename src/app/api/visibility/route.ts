@@ -3,7 +3,7 @@ import { syncApplicationToCrm } from "@/lib/hq/crm-sync";
 import { BANDS } from "@/lib/desk/model";
 import { routeFor, statusForRoute } from "@/lib/desk/logic";
 import { scheduleMirror } from "@/lib/desk/sheets";
-import { NotConfiguredError, insertApplication, insertLead, loadDesk, markLeadApplied, newApplicationId, publicSettings } from "@/lib/desk/db";
+import { NotConfiguredError, db, insertApplicationStmt, insertLead, loadSettings, markLeadAppliedStmt, newApplicationId, publicSettings } from "@/lib/desk/db";
 import { scheduleKitSubscribe } from "@/lib/kit";
 import { scheduleChecklistEmail } from "@/lib/mail";
 
@@ -68,11 +68,12 @@ export async function POST(request: NextRequest) {
     if (!name) return NextResponse.json({ ok: false, error: "name" }, { status: 422 });
     const budget = toBand(text(body.budget, 80));
     const when = text(body.when, 80);
-    const { settings } = await loadDesk();
+    // only the settings, not the whole desk
+    const settings = await loadSettings();
     const route = routeFor(budget, when, settings);
     const score = Number(body.lookupScore);
     const id = newApplicationId();
-    await insertApplication({
+    const app = {
       id,
       name,
       role: text(body.role, 120),
@@ -90,9 +91,11 @@ export async function POST(request: NextRequest) {
       score: Number.isInteger(score) && score >= 0 && score <= 5 ? score : null,
       consent: body.consent === true,
       status: statusForRoute(route),
-    });
-    await markLeadApplied(email);
-    after(() => syncApplicationToCrm(id));
+      owner: "",
+    };
+    // the application and its checklist lead's "applied" tick, in one round trip
+    await (await db()).batch([insertApplicationStmt(app), markLeadAppliedStmt(email)]);
+    after(() => syncApplicationToCrm(app));
     scheduleMirror();
     return NextResponse.json({ ok: true, id, route });
   } catch (e) {

@@ -1,6 +1,8 @@
 import "server-only";
+import { cache } from "react";
 import { db } from "../desk/db";
-import { newId } from "./data";
+import { type Read, read, readOne } from "../driver";
+import { type Task, type TaskInput, newId } from "./data";
 import type { Onboarding } from "./sales-model";
 
 // Clients, CRM contacts, contracts and their timelines. Callers check access first.
@@ -11,8 +13,41 @@ const num = (v: unknown) => (v === null || v === undefined || v === "" ? null : 
 
 export type FieldMap = Record<string, readonly [column: string, cast: string]>;
 
+/** One statement for `batch()`. */
+export type Stmt = [text: string, params?: unknown[]];
+
+/** Statements to run with a new row, given its id (an activity line, say). */
+export type Also = (id: string) => Stmt[];
+
+/** Inserts a row and fills in the patch, plus anything `also` adds, in one round trip. */
+export async function insertPatched(insert: Stmt, table: string, id: string, patch: Record<string, unknown>, fields: FieldMap, also?: Also) {
+  const set = patchStmt(table, id, patch, fields);
+  await (await db()).batch([insert, ...(set ? [set] : []), ...(also?.(id) ?? [])]);
+}
+
+/** The ids among `values` that are active people: listPeople().find(active) for a few ids, without reading everyone. */
+export function activePeopleRead(values: readonly unknown[]): Read<Set<number>> {
+  const ids = [...new Set(values.filter((v) => v !== "" && v !== null && v !== undefined).map(Number).filter(Number.isSafeInteger))];
+  if (!ids.length) return { stmts: [], map: () => new Set() };
+  return read(`select id::int from desk_users where id = any($1::bigint[]) and active`, [ids], (rows) => new Set(rows.map((r) => Number(r.id))));
+}
+
+/** A person's id from a form if they're active, else null (blank means nobody). `active` comes from activePeopleRead. */
+export const activePerson = (v: unknown, active: Set<number>) => (v === "" || v === null || v === undefined || !active.has(Number(v)) ? null : Number(v));
+
+/** Checks a few people ids from a form in one query. */
+export async function activePeople(values: readonly unknown[]) {
+  return readOne(await db(), activePeopleRead(values));
+}
+
 /** Updates only the fields given. Blank dates and numbers become null. */
 export async function patchRow(table: string, id: string, patch: Record<string, unknown>, fields: FieldMap) {
+  const stmt = patchStmt(table, id, patch, fields);
+  if (stmt) await (await db()).query(...stmt);
+}
+
+/** patchRow's statement, for `batch()` (null when nothing in the patch is a known field). */
+export function patchStmt(table: string, id: string, patch: Record<string, unknown>, fields: FieldMap): [string, unknown[]] | null {
   const sets: string[] = [];
   const params: unknown[] = [id];
   for (const [k, v] of Object.entries(patch)) {
@@ -23,20 +58,43 @@ export async function patchRow(table: string, id: string, patch: Record<string, 
     params.push(value);
     sets.push(`${col} = $${params.length}::${cast}`);
   }
-  if (!sets.length) return;
-  await (await db()).query(`update ${table} set ${sets.join(", ")}, updated_at = now() where id = $1`, params);
+  if (!sets.length) return null;
+  return [`update ${table} set ${sets.join(", ")}, updated_at = now() where id = $1`, params];
 }
 
 /* ── Timelines (the shared activity log) ─────────────────────────────── */
 
 export type TimelineEntry = { id: number; at: string; actor: string; type: string; text: string };
 
+type Actor = { id: number; name: string; email: string };
+
+/**
+ * Deletes a row and adds a line to its timeline in one statement. `summary` is SQL over the
+ * deleted row `d`, such as `'Deleted the client ' || d.name`. Returns the row, or null if it wasn't there.
+ */
+export async function deleteWithActivity(table: string, id: string, actor: Actor, refType: string, type: string, summary: string) {
+  const rows = await (await db()).query(
+    `with d as (delete from ${table} where id = $1 returning *), a as (
+       insert into desk_audit (actor, actor_email, actor_id, action, target, summary, ref_type, ref_id)
+       select $2::text, $3::text, $4::bigint, $5::text, $6::text || ':' || d.id, left(${summary}, 1000), $6::text, d.id from d
+     )
+     select * from d`,
+    [id, actor.name, actor.email, actor.id, `activity.${type}`, refType],
+  );
+  return rows[0] ?? null;
+}
+
 /** Adds a line to a record's timeline, which is also the Activity log. */
 export async function logActivity(actor: { id: number; name: string; email: string }, refType: string, refId: string, type: string, text: string) {
-  await (await db()).query(
+  await (await db()).query(...activityStmt(actor, refType, refId, type, text));
+}
+
+/** logActivity's statement, for `batch()` with the change it records. */
+export function activityStmt(actor: { id: number; name: string; email: string }, refType: string, refId: string, type: string, text: string): [string, unknown[]] {
+  return [
     `insert into desk_audit (actor, actor_email, actor_id, action, target, summary, ref_type, ref_id) values ($1, $2, $3, $4, $5, $6, $7, $8)`,
     [actor.name, actor.email, actor.id, `activity.${type}`, `${refType}:${refId}`, text.slice(0, 1000), refType, refId],
-  );
+  ];
 }
 
 export async function timeline(refType: string, refId: string): Promise<TimelineEntry[]> {
@@ -95,13 +153,18 @@ const CLIENT_COLS = `id, name, service, status, health, fee, currency, billing, 
 
 const toClient = (r: Record<string, unknown>) => ({ ...r, fee: num(r.fee), billing: r.billing || "monthly", status: r.status || "active" }) as Client;
 
-export async function listClientsFull(): Promise<Client[]> {
+/** Cached for the request: the frame, the page and its parts share one read. */
+export const listClientsFull = cache(readListClientsFull);
+
+async function readListClientsFull(): Promise<Client[]> {
   return (await (await db()).query(`select ${CLIENT_COLS} from hq_clients order by name`)).map(toClient);
 }
 
+export const clientRead = (id: string): Read<Client | null> =>
+  read(`select ${CLIENT_COLS} from hq_clients where id = $1`, [id], (rows) => (rows[0] ? toClient(rows[0]) : null));
+
 export async function getClient(id: string) {
-  const rows = await (await db()).query(`select ${CLIENT_COLS} from hq_clients where id = $1`, [id]);
-  return rows[0] ? toClient(rows[0]) : null;
+  return readOne(await db(), clientRead(id));
 }
 
 const CLIENT_FIELDS: FieldMap = {
@@ -129,14 +192,17 @@ const CLIENT_FIELDS: FieldMap = {
   onb: ["onb", "jsonb"],
 };
 
-export async function createClient(c: Partial<Client> & { name: string }, by: number) {
+/** Adds a client, and runs `also` with it, in one round trip. */
+export async function createClient(c: Partial<Client> & { name: string }, by: number, also?: Also) {
   const id = newId();
-  await (await db()).query(`insert into hq_clients (id, name, created_by) values ($1, $2, $3)`, [id, c.name, by]);
-  await patchRow("hq_clients", id, { health: "good", links: {}, ...c }, CLIENT_FIELDS);
+  await insertPatched([`insert into hq_clients (id, name, created_by) values ($1, $2, $3)`, [id, c.name, by]], "hq_clients", id, { health: "good", links: {}, ...c }, CLIENT_FIELDS, also);
   return id;
 }
 
 export const updateClient = (id: string, patch: Partial<Client>) => patchRow("hq_clients", id, patch, CLIENT_FIELDS);
+
+/** updateClient's statement, for `batch()` (null when the patch changes nothing). */
+export const updateClientStmt = (id: string, patch: Partial<Client>) => patchStmt("hq_clients", id, patch, CLIENT_FIELDS);
 
 export async function deleteClient(id: string) {
   await (await db()).query(`delete from hq_clients where id = $1`, [id]);
@@ -190,9 +256,19 @@ export async function listContactsFull(kind?: string): Promise<Contact[]> {
   return rows.map(toContact);
 }
 
+/** What the Marketing overview counts: each contact's source, when it came in and whether it was won. */
+export async function listContactLeads(): Promise<Pick<Contact, "source" | "createdAt" | "stage">[]> {
+  return (await (await db()).query(`select source, ${iso("created_at")} as "createdAt", stage from hq_contacts order by next_date nulls last, name`)) as Pick<
+    Contact,
+    "source" | "createdAt" | "stage"
+  >[];
+}
+
+export const contactRead = (id: string): Read<Contact | null> =>
+  read(`select ${CONTACT_COLS} from hq_contacts where id = $1`, [id], (rows) => (rows[0] ? toContact(rows[0]) : null));
+
 export async function getContact(id: string) {
-  const rows = await (await db()).query(`select ${CONTACT_COLS} from hq_contacts where id = $1`, [id]);
-  return rows[0] ? toContact(rows[0]) : null;
+  return readOne(await db(), contactRead(id));
 }
 
 const CONTACT_FIELDS: FieldMap = {
@@ -225,14 +301,17 @@ const CONTACT_FIELDS: FieldMap = {
   notes: ["notes", "text"],
 };
 
-export async function createContact(c: Partial<Contact> & { name: string }, by: number) {
+/** Adds a contact, and runs `also` with it, in one round trip. */
+export async function createContact(c: Partial<Contact> & { name: string }, by: number, also?: Also) {
   const id = newId();
-  await (await db()).query(`insert into hq_contacts (id, name, created_by) values ($1, $2, $3)`, [id, c.name, by]);
-  await patchRow("hq_contacts", id, c, CONTACT_FIELDS);
+  await insertPatched([`insert into hq_contacts (id, name, created_by) values ($1, $2, $3)`, [id, c.name, by]], "hq_contacts", id, c, CONTACT_FIELDS, also);
   return id;
 }
 
 export const updateContact = (id: string, patch: Partial<Contact>) => patchRow("hq_contacts", id, patch, CONTACT_FIELDS);
+
+/** updateContact's statement, for `batch()` (null when the patch changes nothing). */
+export const updateContactStmt = (id: string, patch: Partial<Contact>) => patchStmt("hq_contacts", id, patch, CONTACT_FIELDS);
 
 export async function deleteContact(id: string) {
   await (await db()).query(`delete from hq_contacts where id = $1`, [id]);
@@ -266,13 +345,18 @@ const CONTRACT_COLS = `id, kind, status, client_id as "clientId", talent_id as "
 
 const toContract = (r: Record<string, unknown>) => ({ ...r, value: num(r.value), noticeDays: Number(r.noticeDays ?? 30) }) as Contract;
 
-export async function listContracts(): Promise<Contract[]> {
+/** Cached for the request: the frame, the page and its parts share one read. */
+export const listContracts = cache(readListContracts);
+
+async function readListContracts(): Promise<Contract[]> {
   return (await (await db()).query(`select ${CONTRACT_COLS} from hq_contracts order by end_date nulls last`)).map(toContract);
 }
 
+export const contractRead = (id: string): Read<Contract | null> =>
+  read(`select ${CONTRACT_COLS} from hq_contracts where id = $1`, [id], (rows) => (rows[0] ? toContract(rows[0]) : null));
+
 export async function getContract(id: string) {
-  const rows = await (await db()).query(`select ${CONTRACT_COLS} from hq_contracts where id = $1`, [id]);
-  return rows[0] ? toContract(rows[0]) : null;
+  return readOne(await db(), contractRead(id));
 }
 
 const CONTRACT_FIELDS: FieldMap = {
@@ -295,10 +379,17 @@ const CONTRACT_FIELDS: FieldMap = {
   history: ["history", "jsonb"],
 };
 
-export async function saveContract(id: string | null, c: Partial<Contract>, by: number) {
+/**
+ * Adds a contract (no id) or changes one, and runs `also` with it, in one round trip. Changing one
+ * that isn't there changes nothing; `also` still runs.
+ */
+export async function saveContract(id: string | null, c: Partial<Contract>, by: number, also?: Also) {
   const cid = id ?? newId();
-  if (!id) await (await db()).query(`insert into hq_contracts (id, created_by) values ($1, $2)`, [cid, by]);
-  await patchRow("hq_contracts", cid, c, CONTRACT_FIELDS);
+  if (!id) await insertPatched([`insert into hq_contracts (id, created_by) values ($1, $2)`, [cid, by]], "hq_contracts", cid, c, CONTRACT_FIELDS, also);
+  else {
+    const set = patchStmt("hq_contracts", cid, c, CONTRACT_FIELDS);
+    await (await db()).batch([...(set ? [set] : []), ...(also?.(cid) ?? [])]);
+  }
   return cid;
 }
 
@@ -306,16 +397,116 @@ export async function deleteContract(id: string) {
   await (await db()).query(`delete from hq_contracts where id = $1`, [id]);
 }
 
+/**
+ * One client agreement for each live client that has none (a blank status counts as active, as
+ * listClientsFull reads it), from the client's own dates, fee and lead, as saveContract would
+ * make it. Two round trips however many there are. Returns how many were missing.
+ */
+export async function addMissingClientContracts(by: number) {
+  const q = await db();
+  const missing = (await q.query(
+    `select id from hq_clients c where coalesce(nullif(c.status, ''), 'active') in ('active', 'onboarding', 'paused')
+       and not exists (select 1 from hq_contracts k where k.client_id = c.id)`,
+  )) as { id: string }[];
+  if (!missing.length) return 0;
+  await q.query(
+    `insert into hq_contracts (id, created_by, kind, status, client_id, title, start_date, end_date, renewal, notice_days, value, currency, period, owner_id, updated_at)
+     select m.id, $2::bigint, 'client', 'active', c.id, c.service, c.start_date, c.end_date, 'manual', 30, c.fee, c.currency,
+       case when c.billing = 'project' then 'total' else 'month' end, c.lead_id, now()
+     from jsonb_to_recordset($1::jsonb) as m(id text, client_id text) join hq_clients c on c.id = m.client_id
+     where not exists (select 1 from hq_contracts k where k.client_id = c.id)`,
+    [JSON.stringify(missing.map((c) => ({ id: newId(), client_id: c.id }))), by],
+  );
+  return missing.length;
+}
+
 /** Ends every contract for a client that isn't already ended. */
 export async function endClientContracts(clientId: string) {
-  await (await db()).query(`update hq_contracts set status = 'ended', updated_at = now() where client_id = $1 and status <> 'ended'`, [clientId]);
+  await (await db()).query(...endClientContractsStmt(clientId));
 }
+
+/** endClientContracts's statement, for `batch()`. */
+export const endClientContractsStmt = (clientId: string): Stmt => [
+  `update hq_contracts set status = 'ended', updated_at = now() where client_id = $1 and status <> 'ended'`,
+  [clientId],
+];
+
+/**
+ * Ticks or unticks one onboarding step (by its place in the list), changing only that step. Returns
+ * false when the client or the step isn't there.
+ */
+export async function tickOnbStep(clientId: string, index: number, done: boolean, by: number) {
+  if (!Number.isInteger(index) || index < 0) return false;
+  const rows = await (await db()).query(
+    `update hq_clients set onb = jsonb_set(onb, array['steps', ($2::int)::text], (onb->'steps'->$2::int) || jsonb_build_object('done', $3::boolean, 'doneBy', $4::bigint, 'doneAt', $5::text)),
+       updated_at = now()
+     where id = $1 and jsonb_typeof(onb->'steps'->$2::int) = 'object' returning id`,
+    [clientId, index, done, done ? by : null, done ? new Date().toISOString() : null],
+  );
+  return rows.length > 0;
+}
+
+/* ── Tasks made from clients and contracts ───────────────────────────── */
+
+/**
+ * data.createTask's insert for any number of tasks in one statement, for `batch()`: the same
+ * columns and the same defaults. Returns the new ids in order.
+ */
+export function newTasksStmt(tasks: readonly (TaskInput & { title: string })[], by: number): { ids: string[]; stmt: Stmt } {
+  const rows = tasks.map((t) => ({
+    id: newId(),
+    title: t.title,
+    assignee_id: t.assigneeId ?? null,
+    due: t.due || null,
+    status: t.status || "todo",
+    priority: t.priority || "normal",
+    estimate: t.estimate ?? null,
+    notes: t.notes ?? "",
+    client_id: t.clientId || null,
+    checklist: t.checklist ?? [],
+    repeat: t.repeat ?? "",
+    sop_id: t.sopId ?? null,
+  }));
+  return {
+    ids: rows.map((r) => r.id),
+    stmt: [
+      `insert into hq_tasks (id, title, assignee_id, due, status, priority, estimate, notes, client_id, checklist, repeat, sop_id, created_by, tactic_id, tactic_week)
+       select t.id, t.title, t.assignee_id, t.due, t.status, t.priority, t.estimate, t.notes, t.client_id, t.checklist, t.repeat, t.sop_id, $2::bigint, null::text, null::integer
+       from jsonb_to_recordset($1::jsonb) as t(id text, title text, assignee_id bigint, due date, status text, priority text, estimate integer, notes text,
+         client_id text, checklist jsonb, repeat text, sop_id text)`,
+      [JSON.stringify(rows), by],
+    ],
+  };
+}
+
+/** Of the tasks a client's onboarding steps point at, the ones that are done. */
+export const doneOnbTasksRead = (clientId: string): Read<Set<string>> =>
+  read(
+    `select id from hq_tasks where status = 'done' and id in (select jsonb_array_elements(onb->'steps')->>'taskId' from hq_clients where id = $1 and jsonb_typeof(onb->'steps') = 'array')`,
+    [clientId],
+    (rows) => new Set(rows.map((r) => String(r.id))),
+  );
+
+/** Of all tasks, the ones for a client (the Clients page's list). */
+export const clientTasksRead = read(
+  `select id, title, assignee_id::int as "assigneeId", ${day("due")} as due, status, priority, estimate, notes, client_id as "clientId",
+     checklist, repeat, ${iso("done_at")} as "doneAt", coalesce(to_char(done_at at time zone 'Africa/Lagos', 'YYYY-MM-DD'), '') as "doneDay",
+     sop_id as "sopId", carried, created_by::int as "createdBy", tactic_id as "tacticId", tactic_week as "tacticWeek", coalesce(focus_mins, 0)::int as "focusMins"
+   from hq_tasks where client_id <> '' order by due nulls last, title`,
+  undefined,
+  (rows) => rows as Task[],
+);
 
 /* ── Onboarding template ─────────────────────────────────────────────── */
 
+export const onbTemplateRead: Read<{ t: string; day: number; who: "lead" | "point" }[] | null> = read(
+  `select value from hq_settings where key = 'onboarding'`,
+  undefined,
+  (rows) => (rows[0]?.value?.steps as { t: string; day: number; who: "lead" | "point" }[] | undefined) ?? null,
+);
+
 export async function getOnbTemplate() {
-  const rows = await (await db()).query(`select value from hq_settings where key = 'onboarding'`);
-  return (rows[0]?.value?.steps as { t: string; day: number; who: "lead" | "point" }[] | undefined) ?? null;
+  return readOne(await db(), onbTemplateRead);
 }
 
 export async function saveOnbTemplate(steps: { t: string; day: number; who: string }[], by: number) {

@@ -6,7 +6,7 @@ import { requireModule } from "@/lib/desk/auth";
 import * as fin from "@/lib/hq/finance";
 import { ACCTS, CURRENCIES, EXP_CATS, EXP_METHODS, INC_TYPES, OPEX } from "@/lib/hq/finance-model";
 import { asCur } from "@/lib/hq/money";
-import { logActivity } from "@/lib/hq/sales";
+import { activityStmt } from "@/lib/hq/sales";
 import { lagosToday } from "@/lib/hq/work";
 
 // Finance is for the Owner and Finance roles. Every action checks again on the server.
@@ -95,16 +95,16 @@ export async function removeIncome(id: string): Promise<ActionResult> {
 export async function markRetainerReceived(clientId: string, m: string): Promise<ActionResult> {
   const user = await requireModule("finance");
   if (!month(m)) return fail("Pick a month.");
-  const books = await fin.loadBooks({ ledger: true });
-  const c = books.clients.find((x) => x.id === clientId);
+  const c = await fin.getFinClient(String(clientId));
   if (!c) return fail("That client isn't here any more.");
   const today = lagosToday();
+  // the income and the client's timeline line go in one batch
   await fin.saveIncome(
     null,
     { description: `Retainer: ${c.name}`, amount: Number(c.fee) || 0, currency: c.currency || "NGN", type: "services", date: today.slice(0, 7) === m ? today : `${m}-28`, acct: "business", from: c.name, clientId: c.id, period: m },
     user.id,
+    [activityStmt(user, "client", c.id, "payment", `Automatic payment received for ${m}`)],
   );
-  await logActivity(user, "client", c.id, "payment", `Automatic payment received for ${m}`);
   refresh();
   return { ok: true, message: `${c.name}'s payment marked received.` };
 }

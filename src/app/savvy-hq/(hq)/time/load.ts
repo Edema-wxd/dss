@@ -13,9 +13,9 @@ import { addDays, lagosToday } from "@/lib/hq/work";
 export async function loadAttendance(user: DeskUser) {
   const today = lagosToday();
   const lead = seesTeamTime(user.roles);
-  const [team, items, w] = await Promise.all([listTeamPatterns(), listLeave(), workday()]);
   const since = addDays(today, -70);
-  const rows = await listTime(since, lead ? undefined : [user.id]);
+  // all four start together
+  const [team, items, w, rows] = await Promise.all([listTeamPatterns(), listLeave(), workday(), listTime(since, lead ? undefined : [user.id])]);
   const used = new Set(rows.map((r) => r.userId));
   const people = (lead ? team.filter((p) => !p.roles.includes("Contractor") && (!isOwner(p.roles) || used.has(p.id))) : team.filter((p) => p.id === user.id)).map((p) => ({
     id: p.id,

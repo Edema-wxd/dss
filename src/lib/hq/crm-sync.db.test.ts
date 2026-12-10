@@ -62,6 +62,20 @@ describe.skipIf(!usable)("applications into the CRM", () => {
     expect(c).toEqual({ stage: "won", won: true });
   });
 
+  it("takes the application itself, linking an email once and adding a lead for the next one", async () => {
+    await sql.query(`insert into hq_contacts (id, name, email, stage) values ('c-dup', 'Dayo', 'dayo@two.test', 'discovery')`);
+    const first = { id: "VS-4", name: "Dayo", company: "Two", role: "", site: "", email: "dayo@two.test", whatsapp: "", owner: "", moment: "", worth: "Growth", when: "", status: "Not a fit" };
+    await app("VS-4", first);
+    await app("VS-5", { ...first, id: "VS-5", status: "New", owner: "Nobody Here" });
+    await sync.syncApplicationToCrm(first);
+    await sync.syncApplicationToCrm({ ...first, id: "VS-5", status: "New", owner: "Nobody Here" });
+    expect(await sql.query(`select id, stage, application_id from hq_contacts where email = 'dayo@two.test' order by application_id`)).toEqual([
+      { id: "c-dup", stage: "lost", application_id: "VS-4" },
+      { id: expect.any(String), stage: "new", application_id: "VS-5" },
+    ]);
+    expect((await sql.query(`select notes, owner_id from hq_contacts where application_id = 'VS-5'`))[0]).toEqual({ notes: "Why it's worth it: Growth", owner_id: null });
+  });
+
   it("brings in older applications once", async () => {
     await app("VS-3", { email: "new@person.test", name: "New Person" });
     await sync.backfillApplications();

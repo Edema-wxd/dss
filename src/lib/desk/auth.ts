@@ -1,9 +1,11 @@
 import "server-only";
 import { createHash, randomBytes, scrypt as scryptCb, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
+import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { db } from "./db";
+import { type Read, read, readOne } from "../driver";
 import { type ModuleKey, type Role, canUse, cleanRoles, isOwner, withBorrowed } from "../hq/access";
 
 // Team logins for the desk. Accounts live in desk_users; a session is a random token in an
@@ -50,11 +52,18 @@ export async function countUsers() {
   return (rows[0] as { n: number }).n;
 }
 
-export async function listUsers() {
-  const rows = await (await db()).query(
-    `select ${USER_COLS}, active, title, password_hash like 'scrypt$%' as "hasPassword" from desk_users order by active desc, id`,
-  );
-  return rows.map((r) => ({ ...r, roles: cleanRoles(r.roles) })) as TeamMember[];
+/** Cached for the request: the frame, the page and its parts share one read. */
+export const listUsers = cache(readListUsers);
+
+/** Everyone with an account, as the Team page lists them: listUsers as a read to share a round trip. */
+export const usersRead: Read<TeamMember[]> = read(
+  `select ${USER_COLS}, active, title, password_hash like 'scrypt$%' as "hasPassword" from desk_users order by active desc, id`,
+  undefined,
+  (rows) => rows.map((r) => ({ ...r, roles: cleanRoles(r.roles) })) as TeamMember[],
+);
+
+async function readListUsers() {
+  return readOne(await db(), usersRead);
 }
 
 export async function createUser(u: { name: string; email: string; password: string; roles: Role[] }) {
@@ -75,16 +84,18 @@ export async function setUserRoles(id: number, roles: Role[]) {
 }
 
 export async function setUserActive(id: number, active: boolean) {
-  const q = await db();
-  await q.query(`update desk_users set active = $2 where id = $1`, [id, active]);
+  const statements: [string, unknown[]][] = [[`update desk_users set active = $2 where id = $1`, [id, active]]];
   // switching someone off signs them out everywhere
-  if (!active) await q.query(`delete from desk_sessions where user_id = $1`, [id]);
+  if (!active) statements.push([`delete from desk_sessions where user_id = $1`, [id]]);
+  await (await db()).batch(statements);
 }
 
 export async function setUserPassword(id: number, password: string) {
-  const q = await db();
-  await q.query(`update desk_users set password_hash = $2 where id = $1`, [id, await hashPassword(password)]);
-  await q.query(`delete from desk_sessions where user_id = $1`, [id]);
+  const hash = await hashPassword(password);
+  await (await db()).batch([
+    [`update desk_users set password_hash = $2 where id = $1`, [id, hash]],
+    [`delete from desk_sessions where user_id = $1`, [id]],
+  ]);
 }
 
 export async function deleteUser(id: number) {
@@ -107,15 +118,17 @@ export async function signIn(email: string, password: string) {
 export async function startSession(userId: number) {
   const token = randomBytes(32).toString("base64url");
   const expires = new Date(Date.now() + SESSION_HOURS * 36e5);
-  const q = await db();
-  await q.query(`delete from desk_sessions where expires < now()`);
-  await q.query(`insert into desk_sessions (token_hash, user_id, expires) values ($1, $2, $3)`, [sha256(token), userId, expires]);
-  // a third device signs out the oldest (every session lasts the same time, so the latest to expire are the newest)
-  await q.query(
-    `delete from desk_sessions where user_id = $1 and token_hash not in
-       (select token_hash from desk_sessions where user_id = $1 order by expires desc limit $2)`,
-    [userId, MAX_SESSIONS],
-  );
+  // one round trip; separate statements, so the last one sees the new session
+  await (await db()).batch([
+    [`delete from desk_sessions where expires < now()`],
+    [`insert into desk_sessions (token_hash, user_id, expires) values ($1, $2, $3)`, [sha256(token), userId, expires]],
+    // a third device signs out the oldest (every session lasts the same time, so the latest to expire are the newest)
+    [
+      `delete from desk_sessions where user_id = $1 and token_hash not in
+         (select token_hash from desk_sessions where user_id = $1 order by expires desc limit $2)`,
+      [userId, MAX_SESSIONS],
+    ],
+  ]);
   (await cookies()).set(SESSION_COOKIE, token, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
@@ -137,7 +150,10 @@ export async function signOut() {
  * roles of anyone they are the relief for on approved leave (HQ's effRoles), checked on every
  * request so cover ends the day the leave does. `ownRoles` are their own.
  */
-export async function currentUser(): Promise<DeskUser | null> {
+export const currentUser = cache(readCurrentUser);
+
+// The frame, the clock and the page each ask who's signed in; cache() makes that one query per request.
+async function readCurrentUser(): Promise<DeskUser | null> {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   if (!token) return null;
   const rows = (await (await db()).query(

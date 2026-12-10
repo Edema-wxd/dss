@@ -2,11 +2,13 @@ import { Suspense } from "react";
 import { DeskSetupNotice } from "@/components/desk/setup-notice";
 import { EndOfDay } from "@/components/hq/end-of-day";
 import { PageHeader } from "@/components/hq/shell";
-import { NotConfiguredError } from "@/lib/desk/db";
+import { connection } from "next/server";
+import { NotConfiguredError, db } from "@/lib/desk/db";
 import { requireModule } from "@/lib/desk/auth";
-import { getStandups, listTasks } from "@/lib/hq/data";
+import { readAll } from "@/lib/driver";
+import { standupRead, tasksRead } from "@/lib/hq/data";
 import { loadWork } from "@/lib/hq/load";
-import { addDays, nextWorkingDay } from "@/lib/hq/work";
+import { addDays, lagosToday, nextWorkingDay } from "@/lib/hq/work";
 
 export default function EndOfDayPage() {
   return (
@@ -23,9 +25,10 @@ async function End() {
   let props;
   try {
     const user = await requireModule("today");
-    const w = await loadWork(user);
-    const [tasks, standups] = await Promise.all([listTasks({ assigneeId: user.id, doneSince: w.today }), getStandups(w.today)]);
-    const sd = standups.get(user.id) ?? null;
+    await connection();
+    const today = lagosToday();
+    // my tasks and check-in in one round trip, alongside the team and client lists
+    const [w, [tasks, sd]] = await Promise.all([loadWork(user, today), readAll(await db(), [tasksRead({ assigneeId: user.id, doneSince: today }), standupRead(user.id, today)])]);
     const week = addDays(w.today, 7);
     props = {
       w,

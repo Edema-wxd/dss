@@ -22,7 +22,8 @@ async function Procedures() {
   let props;
   try {
     const user = await requireModule("procedures");
-    const [sops, people, tasks] = await Promise.all([listSops(), listPeople(), listTasks()]);
+    // only procedure tasks still open, not every task ever
+    const [sops, people, tasks] = await Promise.all([listSops(), listPeople(), listTasks({ open: true, sop: true })]);
     props = {
       sops,
       canEdit: canEditProcedures(user.roles),

@@ -7,8 +7,9 @@ import { PageHeader } from "@/components/hq/shell";
 import { NotConfiguredError, db } from "@/lib/desk/db";
 import { requireModule } from "@/lib/desk/auth";
 import { canUse } from "@/lib/hq/access";
-import { getGeneral } from "@/lib/hq/data";
-import { loadBooks, syncBooked } from "@/lib/hq/finance";
+import { readAll } from "@/lib/driver";
+import { generalRead } from "@/lib/hq/data";
+import { booksRead, syncBooked } from "@/lib/hq/finance";
 import { asCur } from "@/lib/hq/money";
 
 export default function FinancePage({ searchParams }: PageProps<"/savvy-hq/finance">) {
@@ -29,13 +30,10 @@ async function Finance({ searchParams }: Pick<PageProps<"/savvy-hq/finance">, "s
   try {
     const user = await requireModule("finance");
     await connection();
+    const [books, general] = await readAll(await db(), [booksRead(true), generalRead]);
     // Keep this month's retainers on file (and earlier months for new clients), as HQ did on load.
-    await syncBooked();
-    const [books, general, clients] = await Promise.all([
-      loadBooks({ ledger: true }),
-      getGeneral(),
-      (await db()).query(`select id, name from hq_clients order by name`) as Promise<{ id: string; name: string }[]>,
-    ]);
+    await syncBooked(books.today, books);
+    const clients = books.clients.map((c) => ({ id: c.id, name: c.name }));
     // Opens on the naira account unless the address asks for another (?cur=USD).
     const cur = asCur((await searchParams).cur);
     props = { books, cur, clients, goal: Number(general.monthlyGoal) || 20000000, canInvoices: canUse(user.roles, "invoices") };

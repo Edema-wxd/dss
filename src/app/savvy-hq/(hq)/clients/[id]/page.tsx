@@ -4,14 +4,15 @@ import { notFound } from "next/navigation";
 import { DeskSetupNotice } from "@/components/desk/setup-notice";
 import { ClientDetail } from "@/components/hq/clients";
 import { PageHeader } from "@/components/hq/shell";
-import { NotConfiguredError } from "@/lib/desk/db";
+import { NotConfiguredError, db } from "@/lib/desk/db";
 import { requireModule } from "@/lib/desk/auth";
 import { canUse, isOwner, seesMoney } from "@/lib/hq/access";
 import { clientNoMoney, contractNoMoney } from "@/lib/hq/money-filter";
-import { listTasks } from "@/lib/hq/data";
+import { type Read, combine, readAll } from "@/lib/driver";
+import { tasksRead } from "@/lib/hq/data";
 import { loadWork } from "@/lib/hq/load";
-import { getClient, listContracts, timeline } from "@/lib/hq/sales";
-import { loadBooks } from "@/lib/hq/finance";
+import { clientRead, listContracts, timeline } from "@/lib/hq/sales";
+import { type LoadedBooks, clientBooksRead } from "@/lib/hq/finance";
 import { finance } from "@/lib/hq/finance-model";
 import { invCalc, invStatus } from "@/lib/hq/invoice-model";
 import { CURRENCIES, asCur, money } from "@/lib/hq/money";
@@ -31,16 +32,23 @@ async function OneClient({ params }: { params: Promise<{ id: string }> }) {
   let props;
   try {
     const user = await requireModule("clients");
-    const client = await getClient(decodeURIComponent(id));
-    if (!client) notFound();
+    const cid = decodeURIComponent(id);
     const canContracts = canUse(user.roles, "contracts");
-    const [w, tasks, entries, contracts] = await Promise.all([loadWork(user), listTasks(), timeline("client", client.id), canContracts ? listContracts() : []]);
-    const contract = contracts.filter((c) => c.clientId === client.id && c.status !== "ended").sort((a, b) => b.end.localeCompare(a.end))[0] ?? null;
     // The money panel: invoices for anyone with Invoices access; money in and out needs Finance too.
+    // It reads only this client's part of the books. Everything starts at once: the client, the
+    // tasks and the books in one round trip, the rest alongside.
+    const ledger = canUse(user.roles, "finance");
+    const booksNow: Read<LoadedBooks | null> = canUse(user.roles, "invoices") ? clientBooksRead(cid, ledger) : combine([], () => null);
+    const [[client, tasks, books], w, entries, contracts] = await Promise.all([
+      db().then((q) => readAll(q, [clientRead(cid), tasksRead(), booksNow])),
+      loadWork(user),
+      timeline("client", cid),
+      canContracts ? listContracts() : [],
+    ]);
+    if (!client) notFound();
+    const contract = contracts.filter((c) => c.clientId === client.id && c.status !== "ended").sort((a, b) => b.end.localeCompare(a.end))[0] ?? null;
     let clientMoney = null;
-    if (canUse(user.roles, "invoices")) {
-      const ledger = canUse(user.roles, "finance");
-      const books = await loadBooks({ ledger });
+    if (books) {
       const f = finance(books);
       const line = f.bookedFor(f.thisMonth).find((l) => l.clientId === client.id);
       const fc = books.clients.find((x) => x.id === client.id);

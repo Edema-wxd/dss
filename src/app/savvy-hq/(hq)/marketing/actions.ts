@@ -2,8 +2,9 @@
 
 import { refresh } from "next/cache";
 import type { ActionResult } from "@/app/savvy-hq/actions";
-import { requireModule, type DeskUser } from "@/lib/desk/auth";
-import * as data from "@/lib/hq/data";
+import { requireModule } from "@/lib/desk/auth";
+import { db } from "@/lib/desk/db";
+import { type Read, read, readAll } from "@/lib/driver";
 import { label } from "@/lib/hq/sales-model";
 import * as sales from "@/lib/hq/sales";
 import * as talent from "@/lib/hq/talent";
@@ -20,17 +21,18 @@ const fail = (error: string): ActionResult => ({ ok: false, error });
 const text = (v: unknown, max = 300) => String(v ?? "").slice(0, max).trim();
 const date = (v: unknown) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v ?? "")) ? String(v) : "");
 const oneOf = (list: readonly (readonly [string, string])[], v: unknown, fallback: string) => (list.some(([k]) => k === v) ? String(v) : fallback);
-const person = async (v: unknown) => (v === "" || v === null || v === undefined ? null : ((await data.listPeople()).find((p) => p.id === Number(v) && p.active)?.id ?? null));
-const log = (u: DeskUser, id: string, t: string) => sales.logActivity(u, "pitch", id, "update", t);
+/** A person's id from a form if they're active, else null: one small query instead of reading everyone. */
+const person = async (v: unknown) => sales.activePerson(v, await sales.activePeople([v]));
+const none = <T>(v: T): Read<T> => ({ stmts: [], map: () => v });
 
-/** Who a pitch is for: DSS, Jane, or a live client or talent. */
-async function forName(key: string) {
-  if (key === "dss") return "Digital Savvy Studios";
-  if (key === "jane") return "Janefrances (personal brand)";
+/** Who a pitch is for: DSS, Jane, or a live client or talent, as a read (null when there's no such one). */
+function forNameRead(key: string): Read<string | null> {
+  if (key === "dss") return none("Digital Savvy Studios");
+  if (key === "jane") return none("Janefrances (personal brand)");
   const [kind, id] = key.split(":");
-  if (kind === "client") return (await sales.getClient(id))?.name ?? null;
-  if (kind === "talent") return (await talent.getTalent(id))?.name ?? null;
-  return null;
+  const table = kind === "client" ? "hq_clients" : kind === "talent" ? "hq_talents" : null;
+  if (!table) return none(null);
+  return read(`select name from ${table} where id = $1`, [id], (rows) => (rows[0]?.name as string | undefined) ?? null);
 }
 
 export async function saveMediaAction(id: string | null, input: Record<string, unknown>): Promise<ActionResult> {
@@ -67,18 +69,21 @@ export async function removeMedia(id: string): Promise<ActionResult> {
 export async function savePitchAction(id: string | null, input: Record<string, unknown>): Promise<ActionResult> {
   const user = await requireModule("marketing");
   const forKey = text(input.forKey, 60) || "dss";
-  const who = await forName(forKey);
+  // who it's for, the outlet, the pitch and the owner, in one round trip
+  const [who, outlet, before, active] = await readAll(await db(), [
+    forNameRead(forKey),
+    typeof input.outletId === "string" ? talent.mediaRead(input.outletId) : none(null),
+    id ? talent.pitchRead(String(id)) : none(null),
+    sales.activePeopleRead([input.ownerId]),
+  ]);
   if (!who) return fail("Pick who it's for.");
-  const outlets = await talent.listMedia();
-  const outlet = outlets.find((m) => m.id === input.outletId);
   if (!outlet) return fail("Pick the outlet. Add it to the media list first if it's new.");
   const angle = text(input.angle, 500);
   if (!angle) return fail("Add the story or angle.");
-  const before = id ? await talent.getPitch(String(id)) : null;
   if (id && !before) return fail("That pitch isn't there any more.");
   const status = oneOf(PITCH_STATUS, input.status, "pitched");
   const note = text(input.note, 1000);
-  const pid = await talent.savePitch(
+  await talent.savePitch(
     before?.id ?? null,
     {
       forKey,
@@ -89,14 +94,20 @@ export async function savePitchAction(id: string | null, input: Record<string, u
       runDate: date(input.runDate),
       nextDate: date(input.nextDate),
       link: /^https?:\/\//.test(text(input.link, 1000)) ? text(input.link, 1000) : "",
-      ownerId: await person(input.ownerId),
+      ownerId: sales.activePerson(input.ownerId, active),
       updates: note ? [...(before?.updates ?? []), { at: new Date().toISOString(), by: user.id, text: note }].slice(-40) : (before?.updates ?? []),
     },
     user.id,
+    // the outlet warms up and the pitch's timeline gets a line, in the same round trip
+    (pid) => {
+      const lifted = mediaStatusAfterPitch(outlet.status, status);
+      const warm = lifted !== outlet.status ? talent.updateMediaStmt(outlet.id, { status: lifted }) : null;
+      return [
+        ...(warm ? [warm] : []),
+        ...(!before || before.status !== status ? [sales.activityStmt(user, "pitch", pid, "update", `${who} x ${outlet.name}: ${label(PITCH_STATUS, status)}`)] : []),
+      ];
+    },
   );
-  const lifted = mediaStatusAfterPitch(outlet.status, status);
-  if (lifted !== outlet.status) await talent.saveMedia(outlet.id, { status: lifted }, user.id);
-  if (!before || before.status !== status) await log(user, pid, `${who} x ${outlet.name}: ${label(PITCH_STATUS, status)}`);
   refresh();
   return { ok: true, message: before ? "Pitch updated." : "Pitch logged." };
 }
@@ -151,14 +162,16 @@ export async function saveMonthStatsAction(accountId: string, month: string, inp
   const user = await dashboardUser();
   if (!user) return fail(CLOSED);
   if (!/^\d{4}-\d{2}$/.test(String(month))) return fail("Pick a month.");
-  if (!(await mkt.listAccounts()).some((a) => a.id === accountId)) return fail("That account isn't there any more.");
-  if (n(input.followers) === null) return fail("Add the followers at month end.");
-  await mkt.saveMonthStats(
+  const gone = fail("That account isn't there any more.");
+  if (n(input.followers) === null) return (await mkt.accountExists(String(accountId))) ? fail("Add the followers at month end.") : gone;
+  // saved only if the account is still there, in the same statement
+  const saved = await mkt.saveMonthStats(
     accountId,
     month,
     Object.fromEntries(["followers", "reach", "impressions", "engagements", "posts", "profileVisits", "linkClicks", "leads"].map((k) => [k, n(input[k])])),
     user.id,
   );
+  if (!saved) return gone;
   refresh();
   return { ok: true, message: "Numbers saved." };
 }
@@ -223,8 +236,18 @@ export async function saveAdAction(id: string | null, input: Record<string, unkn
   if (!user) return fail(CLOSED);
   const name = text(input.name, 200);
   if (!name) return fail("Name the campaign.");
-  const before = id ? (await mkt.listAds()).find((a) => a.id === String(id)) : undefined;
-  const adId = await mkt.saveAd(
+  const before = id ? ((await mkt.getAd(String(id))) ?? undefined) : undefined;
+  // New spend goes into Finance as Paid ads, when DSS paid for it and the person keeps the books.
+  const spend = n(input.spend) ?? 0;
+  const delta = spend - (before?.loggedSpend ?? 0);
+  const logFin = (input.logFin === true || input.logFin === "on") && canUse(user.roles, "finance") && delta > 0;
+  if (logFin)
+    await saveExpense(
+      null,
+      { description: `Ads: ${name}`, amount: delta, currency: asCur(input.currency), cat: "ads", date: lagosToday(), vendor: label(PLATFORMS, String(input.platform)), method: "Card", recurring: false, clientId: text(input.clientId, 40) || null },
+      user.id,
+    );
+  await mkt.saveAd(
     id ? String(id) : null,
     {
       name,
@@ -242,22 +265,14 @@ export async function saveAdAction(id: string | null, input: Record<string, unkn
       ...Object.fromEntries(
         (["budget", "spend", "revenue"] as const).map((k) => [k, !seesMoney(user.roles) && n(input[k]) === null ? (before?.[k] ?? null) : n(input[k])]),
       ),
+      // the spend now in Finance, saved with the campaign rather than in a second write
+      ...(logFin ? { loggedSpend: spend } : {}),
     },
     user.id,
   );
-  // New spend goes into Finance as Paid ads, when DSS paid for it and the person keeps the books.
-  const spend = n(input.spend) ?? 0;
-  const delta = spend - (before?.loggedSpend ?? 0);
-  if ((input.logFin === true || input.logFin === "on") && canUse(user.roles, "finance") && delta > 0) {
-    const currency = asCur(input.currency);
-    await saveExpense(
-      null,
-      { description: `Ads: ${name}`, amount: delta, currency, cat: "ads", date: lagosToday(), vendor: label(PLATFORMS, String(input.platform)), method: "Card", recurring: false, clientId: text(input.clientId, 40) || null },
-      user.id,
-    );
-    await mkt.saveAd(adId, { loggedSpend: spend }, user.id);
+  if (logFin) {
     refresh();
-    return { ok: true, message: `Campaign saved. ${currency} ${delta.toLocaleString("en-GB")} of new spend logged in Finance.` };
+    return { ok: true, message: `Campaign saved. ${asCur(input.currency)} ${delta.toLocaleString("en-GB")} of new spend logged in Finance.` };
   }
   refresh();
   return { ok: true, message: "Campaign saved." };
@@ -293,10 +308,10 @@ export async function addNewsAction(input: Record<string, unknown>): Promise<Act
 export async function removeNews(id: string): Promise<ActionResult> {
   const user = await dashboardUser();
   if (!user) return fail(CLOSED);
-  const item = await mkt.getNews(String(id));
-  if (!item) return fail("That story isn't there any more.");
-  if (item.addedBy !== String(user.id) && !isOwner(user.roles) && !canUse(user.roles, "overview")) return fail("Only whoever added it, or a manager, can remove it.");
-  await mkt.deleteNews(item.id);
+  // checked and removed in one statement
+  const r = await mkt.removeNews(String(id), String(user.id), isOwner(user.roles) || canUse(user.roles, "overview"));
+  if (!r.found) return fail("That story isn't there any more.");
+  if (!r.removed) return fail("Only whoever added it, or a manager, can remove it.");
   refresh();
   return { ok: true, message: "Story removed." };
 }

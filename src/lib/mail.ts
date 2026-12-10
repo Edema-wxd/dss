@@ -4,7 +4,7 @@ import path from "node:path";
 import { after } from "next/server";
 import nodemailer from "nodemailer";
 import { checklistPdf } from "./checklist";
-import { logMail, setLeadFlag } from "./desk/db";
+import { db, logMail, setLeadFlag } from "./desk/db";
 
 // Emails the Launch Visibility Checklist to everyone who asks for it on the site,
 // sent from the studio's MangoMail mailbox over SMTP.
@@ -107,24 +107,51 @@ export function scheduleChecklistEmail(lead: ChecklistLead) {
 
 const HQ_FROM = "DSS HQ <hello@digitalsavvystudios.com>";
 
+/** One line of the sent-mail log. */
+export type MailLogRow = Parameters<typeof logMail>[0];
+
+/**
+ * Sent-mail log lines kept for writing together, so a job that sends many emails records them in
+ * one query: pass `add` to sendHqMail, then `flush()` once at the end.
+ */
+export function mailLog() {
+  const rows: MailLogRow[] = [];
+  return {
+    add: (m: MailLogRow) => void rows.push(m),
+    async flush() {
+      if (!rows.length) return;
+      const list = rows.splice(0);
+      // clock_timestamp: the lines keep the order the emails went in
+      await (await db()).query(
+        `insert into vs_sent_mail (at, kind, to_email, subject, status, detail, lead_id)
+         select clock_timestamp(), e->>'kind', e->>'to_email', e->>'subject', e->>'status', e->>'detail', (e->>'lead_id')::bigint
+         from jsonb_array_elements($1::jsonb) with ordinality as x(e, n) order by n`,
+        [JSON.stringify(list.map((m) => ({ kind: m.kind, to_email: m.to, subject: m.subject, status: m.status, detail: m.detail.slice(0, 1000), lead_id: m.leadId })))],
+      );
+    },
+  };
+}
+
 /**
  * Sends one HQ email from the studio mailbox and records it in the sent-mail log under `kind`.
+ * With `log`, the log line is handed to it (see mailLog) instead of written straight away.
  * Never throws: returns whether it went.
  */
-export async function sendHqMail(m: { kind: string; to: string; subject: string; text: string; html?: string }) {
+export async function sendHqMail(m: { kind: string; to: string; subject: string; text: string; html?: string }, log?: (row: MailLogRow) => void) {
   const entry = { kind: m.kind, to: m.to, subject: m.subject, leadId: null };
+  const write = async (row: MailLogRow) => (log ? log(row) : logMail(row));
   if (!mailConfigured()) {
-    await logMail({ ...entry, status: "skipped", detail: "Email isn't set up on this server (the SMTP settings are missing)." });
+    await write({ ...entry, status: "skipped", detail: "Email isn't set up on this server (the SMTP settings are missing)." });
     return false;
   }
   try {
     const info = await transport().sendMail({ from: process.env.HQ_MAIL_FROM || HQ_FROM, to: m.to, subject: m.subject, text: m.text, html: m.html });
-    await logMail({ ...entry, status: "sent", detail: info.messageId ?? "" });
+    await write({ ...entry, status: "sent", detail: info.messageId ?? "" });
     return true;
   } catch (e) {
     const detail = e instanceof Error ? e.message : String(e);
     console.error(`HQ email (${m.kind}) failed:`, detail);
-    await logMail({ ...entry, status: "failed", detail }).catch(() => undefined);
+    await write({ ...entry, status: "failed", detail }).catch(() => undefined);
     return false;
   }
 }

@@ -3,12 +3,12 @@
 import { refresh } from "next/cache";
 import type { ActionResult } from "@/app/savvy-hq/actions";
 import { requireModule, type DeskUser } from "@/lib/desk/auth";
-import * as store from "@/lib/desk/db";
+import { db } from "@/lib/desk/db";
 import { ownTasksOnly } from "@/lib/hq/access";
 import * as A from "@/lib/hq/alerts-model";
 import * as data from "@/lib/hq/data";
-import { alert } from "@/lib/hq/notify";
-import { completeTask } from "@/lib/hq/task-ops";
+import { notifyStmt } from "@/lib/hq/notify";
+import { completeTask, completeTaskStmts } from "@/lib/hq/task-ops";
 import { ESTIMATES, PRIORITIES, REPEATS, TASK_STATUS, lagosToday, nextWorkingDay, parseCapture, relDay } from "@/lib/hq/work";
 
 const fail = (error: string): ActionResult => ({ ok: false, error });
@@ -17,8 +17,10 @@ const dateOrBlank = (v: unknown) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v ?? ""))
 const oneOf = <T extends readonly (readonly [string, string])[]>(list: T, v: unknown, fallback: string) =>
   list.some(([k]) => k === v) ? String(v) : fallback;
 
-const audit = (u: DeskUser, action: string, target: string, summary: string) =>
-  store.audit({ actor: u.name, actorEmail: u.email, action, target, summary, changes: null });
+const audit = (u: DeskUser, action: string, target: string, summary: string) => data.auditStmt({ actor: u.name, actorEmail: u.email, action, target, summary });
+/** alert()'s statement, for `batch()`: nothing when it would go to the sender. */
+const alertStmt = (toId: number | null | undefined, a: { title: string; body: string; path: string }, fromId: number) =>
+  toId && toId !== fromId ? notifyStmt([toId], a.title, a.body, a.path, fromId) : null;
 
 /** The task, if this person may touch it. Contractors only reach their own. */
 async function reachable(user: DeskUser, id: string) {
@@ -28,8 +30,8 @@ async function reachable(user: DeskUser, id: string) {
   return task;
 }
 
-/** Cleans what the task form sends. Only the fields present are returned. */
-async function readTask(user: DeskUser, input: Record<string, unknown>): Promise<data.TaskInput | string> {
+/** Cleans what the task form sends. Only the fields present are returned. `found` gets the assignee when one is checked. */
+async function readTask(user: DeskUser, input: Record<string, unknown>, found: { who?: data.Person | null } = {}): Promise<data.TaskInput | string> {
   const out: data.TaskInput = {};
   if ("title" in input) {
     out.title = text(input.title, 300);
@@ -38,7 +40,11 @@ async function readTask(user: DeskUser, input: Record<string, unknown>): Promise
   if ("assigneeId" in input) {
     const id = input.assigneeId === "" || input.assigneeId === null ? null : Number(input.assigneeId);
     if (ownTasksOnly(user.roles) && id !== user.id) return "You can only give tasks to yourself.";
-    if (id !== null && !(await data.listPeople()).some((p) => p.id === id && p.active)) return "That person isn't on the team.";
+    if (id !== null) {
+      const p = await data.getPerson(id);
+      if (!p?.active) return "That person isn't on the team.";
+      found.who = p;
+    }
     out.assigneeId = id;
   }
   if ("due" in input) out.due = dateOrBlank(input.due);
@@ -62,36 +68,45 @@ export async function captureTask(raw: string): Promise<ActionResult> {
   const today = lagosToday();
   const p = parseCapture(text(raw, 300), today, await data.listClients());
   if (!p.title) return fail("Type what needs doing.");
-  await data.createTask({ title: p.title, assigneeId: user.id, due: p.due ?? "", priority: p.priority, clientId: p.clientId }, user.id);
-  await audit(user, "task.create", p.title, `Captured "${p.title}"`);
+  await data.batch([
+    data.createTaskStmt({ title: p.title, assigneeId: user.id, due: p.due ?? "", priority: p.priority, clientId: p.clientId }, user.id).stmt,
+    audit(user, "task.create", p.title, `Captured "${p.title}"`),
+  ]);
   refresh();
   return { ok: true, message: `Captured${p.due ? `, due ${relDay(p.due, today).toLowerCase()}` : ""}.` };
 }
 
 export async function addTask(input: Record<string, unknown>): Promise<ActionResult> {
   const user = await requireModule("tasks");
-  const t = await readTask(user, { assigneeId: user.id, ...input });
+  const found: { who?: data.Person | null } = {};
+  const t = await readTask(user, { assigneeId: user.id, ...input }, found);
   if (typeof t === "string") return fail(t);
   if (!t.title) return fail("Give the task a title.");
-  await data.createTask({ ...t, title: t.title }, user.id);
-  await alert(t.assigneeId, A.taskGiven(user.name, { title: t.title, due: t.due, notes: t.notes }), user.id);
-  const people = await data.listPeople();
-  const who = people.find((p) => p.id === t.assigneeId);
-  await audit(user, "task.create", t.title, `Added "${t.title}"${who && who.id !== user.id ? ` for ${who.name}` : ""}`);
+  const who = t.assigneeId === null || t.assigneeId === undefined ? undefined : (found.who ?? undefined);
+  await data.batch([
+    data.createTaskStmt({ ...t, title: t.title }, user.id).stmt,
+    alertStmt(t.assigneeId, A.taskGiven(user.name, { title: t.title, due: t.due, notes: t.notes }), user.id),
+    audit(user, "task.create", t.title, `Added "${t.title}"${who && who.id !== user.id ? ` for ${who.name}` : ""}`),
+  ]);
   refresh();
   return { ok: true, message: who && who.id !== user.id ? `Task added. ${who.name.split(" ")[0]} will see it on their Today.` : "Task added." };
 }
 
 export async function saveTask(id: string, input: Record<string, unknown>): Promise<ActionResult> {
   const user = await requireModule("tasks");
-  const task = await reachable(user, id);
+  // the task and the form are checked side by side; the task's answer still comes first
+  const [task, t] = await Promise.all([reachable(user, id), readTask(user, input)]);
   if (!task) return fail("That task isn't there any more.");
-  const t = await readTask(user, input);
   if (typeof t === "string") return fail(t);
-  await data.updateTask(task.id, t);
-  if (t.assigneeId && t.assigneeId !== task.assigneeId) await alert(t.assigneeId, A.taskPassed(user.name, { title: t.title ?? task.title, due: t.due ?? task.due }), user.id);
-  if (t.status === "done" && task.status !== "done") await completeTask({ ...task, ...t } as data.Task, user);
-  else if (t.status && t.status !== task.status) await audit(user, "task.update", task.title, `"${task.title}" moved to ${TASK_STATUS.find(([k]) => k === t.status)?.[1]}`);
+  const passed = t.assigneeId && t.assigneeId !== task.assigneeId ? alertStmt(t.assigneeId, A.taskPassed(user.name, { title: t.title ?? task.title, due: t.due ?? task.due }), user.id) : null;
+  // finishing it here is one update (with the next copy and the log line), not two
+  if (t.status === "done" && task.status !== "done") await data.batch([...completeTaskStmts({ ...task, ...t } as data.Task, user, t).stmts, passed]);
+  else
+    await data.batch([
+      data.updateTaskStmt(task.id, t),
+      passed,
+      t.status && t.status !== task.status ? audit(user, "task.update", task.title, `"${task.title}" moved to ${TASK_STATUS.find(([k]) => k === t.status)?.[1]}`) : null,
+    ]);
   refresh();
   return { ok: true, message: "Saved" };
 }
@@ -106,14 +121,19 @@ export async function toggleTask(id: string): Promise<ActionResult> {
     refresh();
     return { ok: true, message: "Back on your list." };
   }
-  await completeTask(task, user);
+  // whether that was the last of today's three, asked alongside the write (this task counts as done)
+  const [, rows] = await Promise.all([
+    completeTask(task, user),
+    (await db()).query(
+      `select s.data->'top' ? $3::text as "inTop",
+         (select count(*) from hq_tasks k where k.id in (select jsonb_array_elements_text(case when jsonb_typeof(s.data->'top') = 'array' then s.data->'top' else '[]'::jsonb end))
+            and k.id <> $3 and k.assignee_id = $1 and k.status <> 'done')::int as open
+       from hq_standups s where s.user_id = $1 and s.day = $2::date`,
+      [user.id, lagosToday(), task.id],
+    ),
+  ]);
   refresh();
-  const sd = (await data.getStandups(lagosToday())).get(user.id);
-  const tops = sd?.top ?? [];
-  if (tops.includes(task.id)) {
-    const open = (await data.listTasks({ assigneeId: user.id })).filter((t) => tops.includes(t.id) && t.status !== "done");
-    if (!open.length) return { ok: true, message: "That's your three. Brilliant work." };
-  }
+  if (rows[0]?.inTop && !rows[0].open) return { ok: true, message: "That's your three. Brilliant work." };
   return { ok: true, message: task.repeat ? "Done. The next one is on your list." : "Done. Nice." };
 }
 
@@ -123,8 +143,7 @@ export async function carryTask(id: string): Promise<ActionResult> {
   const task = await reachable(user, id);
   if (!task) return fail("That task isn't there any more.");
   const to = nextWorkingDay(lagosToday());
-  await data.updateTask(task.id, { due: to, carried: task.carried + 1 });
-  await audit(user, "task.update", task.title, `Carried "${task.title}" to ${to}`);
+  await data.batch([data.updateTaskStmt(task.id, { due: to, carried: task.carried + 1 }), audit(user, "task.update", task.title, `Carried "${task.title}" to ${to}`)]);
   refresh();
   return { ok: true, message: `Moved to ${relDay(to, lagosToday()).toLowerCase()}.` };
 }
@@ -133,8 +152,7 @@ export async function removeTask(id: string): Promise<ActionResult> {
   const user = await requireModule("tasks");
   const task = await reachable(user, id);
   if (!task) return fail("That task isn't there any more.");
-  await data.deleteTask(task.id);
-  await audit(user, "task.delete", task.title, `Deleted "${task.title}"`);
+  await data.batch([[`delete from hq_tasks where id = $1`, [task.id]], audit(user, "task.delete", task.title, `Deleted "${task.title}"`)]);
   refresh();
   return { ok: true, message: "Task deleted." };
 }
@@ -148,8 +166,10 @@ export async function endFocus(id: string, mins: number, done: boolean): Promise
   const task = await reachable(user, id);
   if (!task) return fail("That task isn't there any more.");
   const spent = Math.max(0, Math.min(60, Math.round(Number(mins) || 0)));
-  if (spent) await data.addFocusMins(task.id, spent);
-  if (done && task.status !== "done") await completeTask(task, user);
+  await data.batch([
+    spent ? [`update hq_tasks set focus_mins = coalesce(focus_mins, 0) + $2, updated_at = now() where id = $1`, [task.id, spent]] : null,
+    ...(done && task.status !== "done" ? completeTaskStmts(task, user).stmts : []),
+  ]);
   refresh();
   const time = spent ? `${spent} minute${spent === 1 ? "" : "s"} of focus` : "";
   if (done) return { ok: true, message: time ? `Done, after ${time}. Nice.` : "Done. Nice." };

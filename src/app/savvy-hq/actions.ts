@@ -24,6 +24,7 @@ import { accessGiven } from "@/lib/hq/alerts-model";
 import { alert } from "@/lib/hq/notify";
 import {
   type DeskUser,
+  type TeamMember,
   countUsers,
   createUser,
   currentUser,
@@ -117,15 +118,15 @@ function readEdit(input: Record<string, unknown>): ApplicationEdit {
 export async function saveApplication(id: string, version: string, input: Record<string, unknown>): Promise<ActionResult> {
   const user = await requireModule("sessions");
   const appId = text(id, 40);
-  const before = await store.getApplication(appId);
+  // the application before and after, from the one statement that saves it
   const saved = await store.updateApplication(appId, readEdit(input), text(version, 40));
   if (!saved) return fail("Someone else saved this application since you opened it. Reopen it to see their changes.");
-  const after = await store.getApplication(appId);
+  const { before, after } = saved;
   if (before && after) {
     const changes = diff(before, after, EDIT_KEYS);
     const fields = Object.keys(changes);
     if (fields.length) await audit(user, "application.update", appId, `${appLabel(after)}: changed ${fields.join(", ")}`, changes);
-    if (changes.status) await syncApplicationToCrm(appId);
+    if (changes.status) await syncApplicationToCrm(after);
   }
   scheduleMirror();
   refresh();
@@ -141,7 +142,7 @@ export async function addApplication(input: Record<string, unknown>): Promise<Ac
   const budget = BANDS.find(([b]) => b === input.budget)?.[0] ?? "";
   const edit = readEdit(input);
   const id = store.newApplicationId();
-  await store.insertApplication({
+  const app = {
     id,
     name,
     role: text(input.role, 120),
@@ -160,8 +161,9 @@ export async function addApplication(input: Record<string, unknown>): Promise<Ac
     status: edit.status || "New",
     owner: edit.owner,
     notes: edit.notes,
-  });
-  await syncApplicationToCrm(id);
+  };
+  await store.insertApplication(app);
+  await syncApplicationToCrm(app);
   await audit(user, "application.create", id, `${appLabel({ id, name, company: text(input.company, 160) })} added by hand`);
   scheduleMirror();
   refresh();
@@ -171,8 +173,7 @@ export async function addApplication(input: Record<string, unknown>): Promise<Ac
 export async function removeApplication(id: string): Promise<ActionResult> {
   const user = await requireModule("sessions");
   const appId = text(id, 40);
-  const app = await store.getApplication(appId);
-  await store.deleteApplication(appId);
+  const app = await store.deleteApplication(appId);
   await audit(user, "application.delete", appId, app ? `Deleted ${appLabel(app)} (${app.email}, status ${app.status})` : `Deleted ${appId}`);
   scheduleMirror();
   refresh();
@@ -184,8 +185,7 @@ export async function removeApplication(id: string): Promise<ActionResult> {
 export async function setLeadFlag(id: number, flag: LeadFlag, value: boolean): Promise<ActionResult> {
   const user = await requireModule("sessions");
   if (!LEAD_FLAGS.includes(flag)) return fail("Unknown field.");
-  await store.setLeadFlag(Number(id), flag, Boolean(value));
-  const name = (await store.getLeadName(Number(id))) || `Lead ${id}`;
+  const name = (await store.setLeadFlag(Number(id), flag, Boolean(value))) || `Lead ${id}`;
   await audit(user, "lead.flag", `lead ${id}`, `${name}: ${flag} set to ${value ? "yes" : "no"}`, {
     [flag]: [value ? "FALSE" : "TRUE", value ? "TRUE" : "FALSE"],
   });
@@ -196,8 +196,7 @@ export async function setLeadFlag(id: number, flag: LeadFlag, value: boolean): P
 
 export async function removeLead(id: number): Promise<ActionResult> {
   const user = await requireModule("sessions");
-  const name = (await store.getLeadName(Number(id))) || `Lead ${id}`;
-  await store.deleteLead(Number(id));
+  const name = (await store.deleteLead(Number(id))) || `Lead ${id}`;
   await audit(user, "lead.delete", `lead ${id}`, `Deleted ${name}`);
   scheduleMirror();
   refresh();
@@ -271,9 +270,9 @@ function readRoles(v: unknown): Role[] {
 
 const memberLabel = (u: Pick<DeskUser, "name" | "email">) => `${u.name} (${u.email})`;
 
-/** Refuses a change that would leave nobody able to manage the team. */
-async function keepsAnOwner(changingId: number, nextRoles: Role[] | null) {
-  const owners = (await listUsers()).filter((u) => u.active && isOwner(u.roles));
+/** Refuses a change that would leave nobody able to manage the team. `users` is everyone, as listUsers gives them. */
+function keepsAnOwner(users: TeamMember[], changingId: number, nextRoles: Role[] | null) {
+  const owners = users.filter((u) => u.active && isOwner(u.roles));
   const remaining = owners.filter((u) => u.id !== changingId || (nextRoles !== null && isOwner(nextRoles)));
   return remaining.length > 0;
 }
@@ -305,9 +304,10 @@ export async function setTeamRoles(id: number, input: unknown): Promise<ActionRe
   if (!user) return fail(OWNER_ONLY);
   const roles = readRoles(input);
   if (!roles.length) return fail("Pick at least one role.");
-  const member = (await listUsers()).find((u) => u.id === Number(id));
+  const users = await listUsers();
+  const member = users.find((u) => u.id === Number(id));
   if (!member) return fail("That person is no longer on the team.");
-  if (!(await keepsAnOwner(member.id, roles))) return fail("Someone else needs to be an Owner first, so the team can still be managed.");
+  if (!keepsAnOwner(users, member.id, roles)) return fail("Someone else needs to be an Owner first, so the team can still be managed.");
   await setUserRoles(member.id, roles);
   await audit(user, "team.roles", member.email, `${memberLabel(member)}: roles set to ${roles.join(", ")}`, {
     roles: [member.roles.join(", "), roles.join(", ")],
@@ -319,10 +319,11 @@ export async function setTeamRoles(id: number, input: unknown): Promise<ActionRe
 export async function setTeamActive(id: number, active: boolean): Promise<ActionResult> {
   const user = await ownerOrNull();
   if (!user) return fail(OWNER_ONLY);
-  const member = (await listUsers()).find((u) => u.id === Number(id));
+  const users = await listUsers();
+  const member = users.find((u) => u.id === Number(id));
   if (!member) return fail("That person is no longer on the team.");
   if (member.id === user.id && !active) return fail("You can't switch off your own access.");
-  if (!active && !(await keepsAnOwner(member.id, null))) return fail("Someone else needs to be an Owner first.");
+  if (!active && !keepsAnOwner(users, member.id, null)) return fail("Someone else needs to be an Owner first.");
   await setUserActive(member.id, Boolean(active));
   await audit(user, "team.active", member.email, `${memberLabel(member)}: access ${active ? "switched on" : "switched off"}`);
   refresh();
@@ -346,8 +347,9 @@ export async function removeTeamMember(id: number): Promise<ActionResult> {
   const user = await ownerOrNull();
   if (!user) return fail(OWNER_ONLY);
   if (Number(id) === user.id) return fail("You can't remove your own account.");
-  const gone = (await listUsers()).find((u) => u.id === Number(id));
-  if (gone && !(await keepsAnOwner(gone.id, null))) return fail("Someone else needs to be an Owner first.");
+  const users = await listUsers();
+  const gone = users.find((u) => u.id === Number(id));
+  if (gone && !keepsAnOwner(users, gone.id, null)) return fail("Someone else needs to be an Owner first.");
   await deleteUser(Number(id));
   await audit(user, "team.remove", gone?.email ?? `user ${id}`, gone ? `Removed ${memberLabel(gone)}` : `Removed user ${id}`);
   refresh();

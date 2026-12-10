@@ -60,17 +60,59 @@ describe.skipIf(!usable)("messages in Postgres", () => {
     const m = await chat.addMessage("announcements", { by: ada, text: "Office closed Friday", files: [], mentions: [], everyone: true, reply: null });
     const since = m.updatedAt;
     expect(await chat.changedSince("announcements", since)).toEqual([]);
-    await chat.setReactions("announcements", m.id, { "👍": [bo] });
+    expect(await chat.react("announcements", m.id, "👍", bo)).toBe(true);
+    expect(await chat.ack("announcements", m.id, bo)).toBe(true);
     await chat.ack("announcements", m.id, bo);
-    await chat.ack("announcements", m.id, bo);
+    // Got it is only for announcement channels
+    expect(await chat.ack("general", m.id, bo)).toBe(false);
     let c = await chat.changedSince("announcements", since);
     expect(c).toHaveLength(1);
     expect(c[0]).toMatchObject({ reactions: { "👍": [bo] }, acks: [bo], everyone: true });
     await chat.editMessage("announcements", m.id, "Office closed Friday and Monday", [], true);
     expect((await chat.getMessage("announcements", m.id))!.edited).toMatch(/^\d{4}-/);
-    await chat.deleteMessage("announcements", m.id);
+    // only its author (or a chat admin) deletes a message
+    expect(await chat.deleteMessage("announcements", m.id, { id: bo, admin: false })).toBe(false);
+    expect(await chat.deleteMessage("announcements", m.id, { id: ada, admin: false })).toBe(true);
     c = await chat.changedSince("announcements", since);
     expect(c[0]).toMatchObject({ deleted: true, text: "", reactions: {} });
+    expect(await chat.deleteMessage("announcements", m.id, { id: ada, admin: true })).toBe(false);
+  });
+
+  it("toggles reactions per person, keeping the order they came in", async () => {
+    const m = await chat.addMessage("wins", { by: ada, text: "Signed Bright Co", files: [], mentions: [], everyone: false, reply: null });
+    await chat.react("wins", m.id, "🎉", bo);
+    await chat.react("wins", m.id, "🎉", ada);
+    await chat.react("wins", m.id, "🔥", bo);
+    expect((await chat.getMessage("wins", m.id))!.reactions).toEqual({ "🎉": [bo, ada], "🔥": [bo] });
+    await chat.react("wins", m.id, "🎉", bo);
+    await chat.react("wins", m.id, "🔥", bo);
+    expect((await chat.getMessage("wins", m.id))!.reactions).toEqual({ "🎉": [ada] });
+    expect(await chat.react("wins", "no-such-message", "🎉", bo)).toBe(false);
+  });
+
+  it("marks the sender's own message read, and only pins what you may", async () => {
+    const m = await chat.addMessage("client-work", { by: bo, text: "Files are in", files: [], mentions: [], everyone: false, reply: null });
+    expect((await chat.listChannels(bo)).find((c) => c.id === "client-work")).toMatchObject({ unread: false, readAt: m.at });
+    expect(await chat.togglePin("client-work", m.id, { id: ada, admin: false })).toBe(null);
+    expect(await chat.togglePin("client-work", m.id, { id: ada, admin: true })).toBe(false);
+    expect((await chat.getChannel("client-work"))!.pins).toEqual([m.id]);
+    expect(await chat.togglePin("client-work", m.id, { id: bo, admin: false })).toBe(true);
+    expect((await chat.getChannel("client-work"))!.pins).toEqual([]);
+    // a channel keeps its last 12 pins
+    const ids: string[] = [];
+    for (let i = 0; i < 13; i++) {
+      const p = await chat.addMessage("client-work", { by: bo, text: `Pin ${i}`, files: [], mentions: [], everyone: false, reply: null });
+      await chat.togglePin("client-work", p.id, { id: bo, admin: false });
+      ids.push(p.id);
+    }
+    expect((await chat.getChannel("client-work"))!.pins).toEqual(ids.slice(-12));
+    // deleting a pinned message unpins it
+    await chat.deleteMessage("client-work", ids[12], { id: bo, admin: false });
+    expect((await chat.getChannel("client-work"))!.pins).toEqual(ids.slice(1, 12));
+    // reading or muting a channel that's gone does nothing
+    await chat.markRead(bo, "no-such-channel", m.at);
+    expect(await chat.setMuted(bo, "no-such-channel", true)).toBe(false);
+    expect(await chat.setMuted(bo, "client-work", false)).toBe(true);
   });
 
   it("names new channels uniquely and saves each person's look", async () => {

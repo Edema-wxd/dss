@@ -4,9 +4,10 @@ import { refresh } from "next/cache";
 import type { ActionResult } from "@/app/savvy-hq/actions";
 import { type DeskUser, requireModule } from "@/lib/desk/auth";
 import * as store from "@/lib/desk/db";
+import { readAll } from "@/lib/driver";
 import { canUse, isOwner } from "@/lib/hq/access";
 import * as data from "@/lib/hq/data";
-import { notify } from "@/lib/hq/notify";
+import { notify, notifyStmt } from "@/lib/hq/notify";
 import * as plan from "@/lib/hq/plan";
 import { goalsNow } from "./load";
 import {
@@ -62,8 +63,10 @@ async function lead() {
 }
 
 /** People on the plan: active, and not Contractors. */
+const onPlan = (people: readonly data.Person[]) => people.filter((p) => p.active && !(p.roles.length > 0 && p.roles.every((r) => r === "Contractor")));
+
 async function planPeople() {
-  return (await data.listPeople()).filter((p) => p.active && !(p.roles.length > 0 && p.roles.every((r) => r === "Contractor")));
+  return onPlan(await data.listPeople());
 }
 
 /* ── Cycles ──────────────────────────────────────────────────────────── */
@@ -86,7 +89,8 @@ export async function startCycle(): Promise<ActionResult> {
 export async function saveCycle(id: string, input: Record<string, unknown>): Promise<ActionResult> {
   const user = await lead();
   if (!user) return fail("Only the owner, an Admin or Operations (EA) can change the cycle.");
-  const c = await plan.getCycle(id);
+  // the cycle, the others and the team in one round trip
+  const [c, cycles, people] = await readAll(await store.db(), [plan.cycleRead(id), plan.cyclesRead, data.peopleRead]);
   if (!c) return fail("That cycle is gone.");
   const start = text(input.start, 10);
   if (!isMonday(start)) return fail("Week 1 has to start on a Monday.");
@@ -95,35 +99,44 @@ export async function saveCycle(id: string, input: Record<string, unknown>): Pro
   const status = CYCLE_STATUSES.some(([k]) => k === input.status) ? String(input.status) : c.status;
   if (status === "active" && c.status !== "active") {
     if (!c.goals.length) return fail("Add at least one goal before making it active.");
-    if ((await plan.listCycles()).some((x) => x.id !== id && x.status === "active")) return fail("Another cycle is active. Close it first.");
+    if (cycles.some((x) => x.id !== id && x.status === "active")) return fail("Another cycle is active. Close it first.");
   }
-  await plan.patchCycle(id, {
-    name: text(input.name, 80) || c.name,
-    start,
-    target: Math.round(target),
-    status,
-    vision: text(input.vision, 600),
-  });
-  if (status === "active" && c.status !== "active") await announce(user, { ...c, start });
+  await data.batch([
+    plan.patchCycleStmt(id, {
+      name: text(input.name, 80) || c.name,
+      start,
+      target: Math.round(target),
+      status,
+      vision: text(input.vision, 600),
+    }),
+    ...(status === "active" && c.status !== "active" ? announce(user, { ...c, start }, people) : []),
+  ]);
   refresh();
   return { ok: true, message: "Cycle saved." };
 }
 
-async function announce(user: DeskUser, c: { name: string; start: string }) {
-  for (const p of await planPeople())
-    await notify(p.id, `The 12-week plan is live: ${c.name}`, `Week 1 starts ${fmt(c.start)}. Add your weekly tactics on the 12-week plan page.`, PATH, user.id);
-  await audit(user, "activate", c.name, `Made ${c.name} active`);
+/** Telling the team a cycle is live, and the log line: statements for `batch()` with the change. */
+function announce(user: DeskUser, c: { name: string; start: string }, people: readonly data.Person[]) {
+  return [
+    notifyStmt(
+      onPlan(people).map((p) => p.id),
+      `The 12-week plan is live: ${c.name}`,
+      `Week 1 starts ${fmt(c.start)}. Add your weekly tactics on the 12-week plan page.`,
+      PATH,
+      user.id,
+    ),
+    data.auditStmt({ actor: user.name, actorEmail: user.email, action: "plan.activate", target: c.name, summary: `Made ${c.name} active` }),
+  ];
 }
 
 export async function activateCycle(id: string): Promise<ActionResult> {
   const user = await lead();
   if (!user) return fail("Only the owner, an Admin or Operations (EA) can make the cycle active.");
-  const c = await plan.getCycle(id);
+  const [c, cycles, people] = await readAll(await store.db(), [plan.cycleRead(id), plan.cyclesRead, data.peopleRead]);
   if (!c || c.status !== "draft") return fail("That cycle isn't a draft.");
   if (!c.goals.length) return fail("Add at least one goal first.");
-  if ((await plan.listCycles()).some((x) => x.status === "active")) return fail("Another cycle is active. Close it first.");
-  await plan.patchCycle(id, { status: "active" });
-  await announce(user, c);
+  if (cycles.some((x) => x.status === "active")) return fail("Another cycle is active. Close it first.");
+  await data.batch([plan.patchCycleStmt(id, { status: "active" }), ...announce(user, c, people)]);
   refresh();
   return { ok: true, message: "The cycle is live. The team has been told." };
 }
@@ -300,26 +313,14 @@ export async function tickTactic(id: string, week: number, done: boolean): Promi
 /** Puts a tactic on your task list for its week. Finishing the task ticks the tactic. */
 export async function tacticToTask(id: string, week: number): Promise<ActionResult> {
   const user = await requireModule("plan");
-  const t = await plan.getTactic(id);
+  // the tactic with its cycle's start, in one query
+  const t = await plan.getTacticWithStart(id);
   if (!t || t.userId !== user.id) return fail("You can only do this with your own tactics.");
-  const c = await plan.getCycle(t.cycleId);
-  if (!c || !t.weeks.includes(week)) return fail("That tactic isn't set for that week.");
-  const open = (await data.listTasks({ assigneeId: user.id })).some((x) => x.tacticId === id && x.tacticWeek === week && x.status !== "done");
-  if (open) return fail("It's already on your task list.");
+  if (t.cycleStart === null || !t.weeks.includes(week)) return fail("That tactic isn't set for that week.");
   const today = lagosToday();
-  const fri = addDays(weekStart(c.start, week), 4);
-  await data.createTask(
-    {
-      title: t.title,
-      assigneeId: user.id,
-      due: fri < today ? today : fri,
-      priority: "high",
-      notes: `12-week plan tactic, week ${week}. Finishing this task ticks the tactic.`,
-      tacticId: id,
-      tacticWeek: week,
-    },
-    user.id,
-  );
+  const fri = addDays(weekStart(t.cycleStart, week), 4);
+  // added only when that week isn't already open on my list, in the same statement
+  if (!(await plan.addTacticTask(user.id, { id, title: t.title }, week, fri < today ? today : fri))) return fail("It's already on your task list.");
   refresh();
   return {
     ok: true,

@@ -1,7 +1,9 @@
 import "server-only";
 import type { DeskUser } from "@/lib/desk/auth";
+import { db } from "@/lib/desk/db";
+import { read, readAll } from "@/lib/driver";
 import { canUse, isOwner } from "@/lib/hq/access";
-import { listPeople, listTasks } from "@/lib/hq/data";
+import { listPeople } from "@/lib/hq/data";
 import { loadBooks } from "@/lib/hq/finance";
 import { finance } from "@/lib/hq/finance-model";
 import * as plan from "@/lib/hq/plan";
@@ -17,10 +19,11 @@ const contractorOnly = (roles: readonly string[]) => roles.length > 0 && roles.e
 export async function goalsNow(c: Cycle, seesFinance: boolean) {
   const out: Record<string, number> = {};
   if (!c.goals.length) return out;
-  const counts = await plan.sinceCounts(c.start);
-  let revenue: number | null = null;
-  // Revenue goals are in naira, so they follow the naira account.
-  if (seesFinance && c.goals.some((g) => g.source === "revenue")) revenue = Math.round(finance(await loadBooks({ ledger: true }), "NGN").finStats().rev);
+  // Revenue goals are in naira, so they follow the naira account. The books are read alongside the counts.
+  const [counts, revenue] = await Promise.all([
+    plan.sinceCounts(c.start),
+    seesFinance && c.goals.some((g) => g.source === "revenue") ? loadBooks({ ledger: true }).then((b) => Math.round(finance(b, "NGN").finStats().rev)) : null,
+  ]);
   for (const g of c.goals)
     out[g.id] =
       g.source === "newclients"
@@ -39,14 +42,23 @@ export async function goalsNow(c: Cycle, seesFinance: boolean) {
  * The plan page. Everyone sees the goals and the team's tactics and scores, as in HQ, except
  * Contractors, who see only their own. Weekly reviews are private to their writer and the owner.
  */
+/** "tactic:week" for each tactic week already on someone's task list and not finished. */
+const taskedRead = (userId: number) =>
+  read(
+    `select tactic_id || ':' || tactic_week as k from hq_tasks
+     where assignee_id = $1 and tactic_id is not null and tactic_week is not null and tactic_week <> 0 and tactic_id <> '' and status <> 'done' order by due nulls last, title`,
+    [userId],
+    (rows) => rows.map((r) => String(r.k)),
+  );
+
 export async function loadPlan(user: DeskUser) {
   const today = lagosToday();
-  const cycles = await plan.listCycles();
+  const [cycles, team] = await Promise.all([plan.listCycles(), listPeople()]);
   const cycle = currentCycle(cycles);
   const lead = leadsPlan(user.roles);
   const owner = isOwner(user.roles);
   const solo = contractorOnly(user.roles);
-  const everyone = (await listPeople()).filter((p) => p.active && !contractorOnly(p.roles));
+  const everyone = team.filter((p) => p.active && !contractorOnly(p.roles));
   const people = (solo ? [] : everyone).map((p) => ({
     id: p.id,
     name: p.name,
@@ -74,11 +86,10 @@ export async function loadPlan(user: DeskUser) {
       tasked: [] as string[],
     };
   const ids = new Set(people.map((p) => p.id));
-  const [tactics, reviews, now, tasks] = await Promise.all([
-    plan.listTactics(cycle.id),
-    plan.listReviews(cycle.id, owner ? undefined : user.id),
+  // tactics, reviews and my tactic tasks in one round trip, beside the goal counts
+  const [[tactics, reviews, tasked], now] = await Promise.all([
+    readAll(await db(), [plan.tacticsRead(cycle.id), plan.reviewsRead(cycle.id, owner ? undefined : user.id), taskedRead(user.id)]),
     goalsNow(cycle, canUse(user.roles, "finance")),
-    listTasks({ assigneeId: user.id }),
   ]);
   return {
     ...base,
@@ -88,7 +99,7 @@ export async function loadPlan(user: DeskUser) {
     reviews,
     now,
     // tactic weeks already on my task list and not finished
-    tasked: tasks.filter((t) => t.tacticId && t.tacticWeek && t.status !== "done").map((t) => `${t.tacticId}:${t.tacticWeek}`),
+    tasked,
   };
 }
 

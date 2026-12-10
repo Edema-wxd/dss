@@ -3,9 +3,10 @@ import { Desk } from "@/components/desk/desk";
 import { DeskBar } from "@/components/desk/desk-bar";
 import { DeskSetupNotice } from "@/components/desk/setup-notice";
 import { TEAM } from "@/lib/desk/model";
-import { NotConfiguredError, loadDesk } from "@/lib/desk/db";
-import { listUsers, requireModule } from "@/lib/desk/auth";
-import { lastSync, mirrorConfigured, sheetUrl } from "@/lib/desk/sheets";
+import { NotConfiguredError, db, deskRead } from "@/lib/desk/db";
+import { requireModule, usersRead } from "@/lib/desk/auth";
+import { mirrorConfigured, sheetUrl } from "@/lib/desk/sheets";
+import { readAll } from "@/lib/driver";
 import { mailConfigured } from "@/lib/mail";
 
 // The Session Desk: Visibility Sessions, on its own beside DSS HQ.
@@ -22,7 +23,8 @@ async function DeskLoader() {
   let loaded;
   try {
     const user = await requireModule("sessions");
-    const [data, users, synced] = await Promise.all([loadDesk(), listUsers(), lastSync()]);
+    // the desk, the team and the last Sheet copy, in one round trip
+    const [{ data, synced }, users] = await readAll(await db(), [deskRead, usersRead]);
     loaded = {
       user,
       data,

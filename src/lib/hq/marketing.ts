@@ -2,7 +2,7 @@ import "server-only";
 import { db } from "../desk/db";
 import { newId } from "./data";
 import type { DailyStat, MonthStat } from "./marketing-model";
-import { type FieldMap, patchRow } from "./sales";
+import { type FieldMap, insertPatched, patchRow } from "./sales";
 
 // The Marketing dashboard's data. Callers check access first.
 
@@ -24,10 +24,11 @@ export async function listAccounts(): Promise<Account[]> {
 
 const ACCOUNT_FIELDS: FieldMap = { platform: ["platform", "text"], handle: ["handle", "text"], url: ["url", "text"], goal: ["goal", "numeric"], ownerId: ["owner_id", "bigint"] };
 
+/** Adds an account (no id) in one round trip, or changes one. */
 export async function saveAccount(id: string | null, a: Partial<Account>, by: number) {
   const aid = id ?? (a.platform ? `${a.platform}-${newId().slice(0, 6)}` : newId());
-  if (!id) await (await db()).query(`insert into hq_mkt_accounts (id, platform, created_by) values ($1, $2, $3)`, [aid, a.platform ?? "instagram", by]);
-  await patchRow("hq_mkt_accounts", aid, a, ACCOUNT_FIELDS);
+  if (!id) await insertPatched([`insert into hq_mkt_accounts (id, platform, created_by) values ($1, $2, $3)`, [aid, a.platform ?? "instagram", by]], "hq_mkt_accounts", aid, a, ACCOUNT_FIELDS);
+  else await patchRow("hq_mkt_accounts", aid, a, ACCOUNT_FIELDS);
   return aid;
 }
 
@@ -50,16 +51,27 @@ export async function listDailyStats(): Promise<DailyStat[]> {
   return rows.map((r) => nums(r, METRIC_KEYS)) as DailyStat[];
 }
 
-/** Typed-in monthly numbers replace that month's row, as HQ's form did. */
+/** Whether an account is there. */
+export async function accountExists(id: string) {
+  return (await (await db()).query(`select 1 from hq_mkt_accounts where id = $1`, [id])).length > 0;
+}
+
+/**
+ * Typed-in monthly numbers replace that month's row, as HQ's form did. Returns false, saving
+ * nothing, when the account isn't there.
+ */
 export async function saveMonthStats(accountId: string, month: string, m: Record<string, number | null>, by: number) {
-  await (await db()).query(
+  const rows = await (await db()).query(
     `insert into hq_mkt_stats (account_id, month, followers, reach, impressions, engagements, posts, profile_visits, link_clicks, leads, source, at, by_id)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'manual', now(), $11)
+     select $1::text, $2::text, $3::numeric, $4::numeric, $5::numeric, $6::numeric, $7::numeric, $8::numeric, $9::numeric, $10::numeric, 'manual', now(), $11::bigint
+     where exists (select 1 from hq_mkt_accounts where id = $1::text)
      on conflict (account_id, month) do update set followers = excluded.followers, reach = excluded.reach, impressions = excluded.impressions,
        engagements = excluded.engagements, posts = excluded.posts, profile_visits = excluded.profile_visits, link_clicks = excluded.link_clicks,
-       leads = excluded.leads, source = 'manual', at = now(), by_id = excluded.by_id`,
+       leads = excluded.leads, source = 'manual', at = now(), by_id = excluded.by_id
+     returning 1`,
     [accountId, month, m.followers, m.reach, m.impressions, m.engagements, m.posts, m.profileVisits, m.linkClicks, m.leads, by],
   );
+  return rows.length > 0;
 }
 
 /* ── Posts ───────────────────────────────────────────────────────────── */
@@ -108,10 +120,11 @@ const POST_FIELDS: FieldMap = {
   leads: ["leads", "numeric"],
 };
 
+/** Adds a post (no id) in one round trip, or changes one. */
 export async function savePost(id: string | null, p: Partial<Post>, by: number) {
   const pid = id ?? newId();
-  if (!id) await (await db()).query(`insert into hq_mkt_posts (id, created_by) values ($1, $2)`, [pid, by]);
-  await patchRow("hq_mkt_posts", pid, p, POST_FIELDS);
+  if (!id) await insertPatched([`insert into hq_mkt_posts (id, created_by) values ($1, $2)`, [pid, by]], "hq_mkt_posts", pid, p, POST_FIELDS);
+  else await patchRow("hq_mkt_posts", pid, p, POST_FIELDS);
   return pid;
 }
 
@@ -171,13 +184,17 @@ export type Ad = {
 const AD_NUMS = ["budget", "spend", "impressions", "clicks", "leads", "conversions", "revenue"];
 const AD_READ = [...AD_NUMS, "loggedSpend"];
 
+const AD_COLS = `id, name, platform, objective, status, currency, ${day("start_date")} as start, ${day("end_date")} as "end", ${AD_NUMS.join(", ")}, notes,
+  client_id as "clientId", logged_spend as "loggedSpend"`;
+
 export async function listAds(): Promise<Ad[]> {
-  const rows = await (await db()).query(
-    `select id, name, platform, objective, status, currency, ${day("start_date")} as start, ${day("end_date")} as "end", ${AD_NUMS.join(", ")}, notes, client_id as "clientId",
-       logged_spend as "loggedSpend"
-     from hq_mkt_ads order by start_date desc nulls last`,
-  );
+  const rows = await (await db()).query(`select ${AD_COLS} from hq_mkt_ads order by start_date desc nulls last`);
   return rows.map((r) => nums(r, AD_READ)) as Ad[];
+}
+
+export async function getAd(id: string): Promise<Ad | null> {
+  const rows = await (await db()).query(`select ${AD_COLS} from hq_mkt_ads where id = $1`, [id]);
+  return rows[0] ? (nums(rows[0], AD_READ) as Ad) : null;
 }
 
 const AD_FIELDS: FieldMap = {
@@ -194,10 +211,11 @@ const AD_FIELDS: FieldMap = {
   ...Object.fromEntries(AD_NUMS.map((k) => [k, [k, "numeric"] as const])),
 };
 
+/** Adds a campaign (no id) in one round trip, or changes one. */
 export async function saveAd(id: string | null, a: Partial<Ad>, by: number) {
   const aid = id ?? newId();
-  if (!id) await (await db()).query(`insert into hq_mkt_ads (id, name, created_by) values ($1, $2, $3)`, [aid, a.name ?? "", by]);
-  await patchRow("hq_mkt_ads", aid, a, AD_FIELDS);
+  if (!id) await insertPatched([`insert into hq_mkt_ads (id, name, created_by) values ($1, $2, $3)`, [aid, a.name ?? "", by]], "hq_mkt_ads", aid, a, AD_FIELDS);
+  else await patchRow("hq_mkt_ads", aid, a, AD_FIELDS);
   return aid;
 }
 
@@ -224,10 +242,15 @@ export async function addNews(n: Omit<NewsItem, "id">) {
   return id;
 }
 
-export async function getNews(id: string) {
-  return (await listNews()).find((n) => n.id === id) ?? null;
-}
-
-export async function deleteNews(id: string) {
-  await (await db()).query(`delete from hq_mkt_news where id = $1`, [id]);
+/**
+ * Removes a story if `by` added it or `anyone` is set, in one statement. Says whether it was there
+ * and whether it went.
+ */
+export async function removeNews(id: string, by: string, anyone: boolean) {
+  const [r] = await (await db()).query(
+    `with n as (select 1 from hq_mkt_news where id = $1), d as (delete from hq_mkt_news where id = $1 and (added_by = $2 or $3::boolean) returning 1)
+     select exists (select 1 from n) as found, exists (select 1 from d) as removed`,
+    [id, by, anyone],
+  );
+  return { found: Boolean(r?.found), removed: Boolean(r?.removed) };
 }

@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import { db } from "../desk/db";
 import { newId } from "./data";
 
@@ -8,26 +9,39 @@ import { newId } from "./data";
 
 export const siteUrl = () => (process.env.SITE_URL || "https://www.digitalsavvystudios.com").replace(/\/$/, "");
 
-/** Queues one email. `path` is the HQ page it links to, such as "team/leave". */
-export async function notify(toId: number | null | undefined, title: string, body: string, path: string, fromId: number | null = null) {
-  if (!toId || toId === fromId) return false;
-  const q = await db();
-  const rows = await q.query(`select notify_mode as mode, active from desk_users where id = $1`, [toId]);
-  const p = rows[0] as { mode: string; active: boolean } | undefined;
-  if (!p || !p.active || p.mode === "off" || p.mode === "digest") return false;
-  await q.query(`insert into hq_notify (id, to_id, from_id, title, body, link) values ($1, $2, $3, $4, $5, $6)`, [
-    newId(),
-    toId,
-    fromId,
-    title.slice(0, 300),
-    body.slice(0, 4000),
-    `${siteUrl()}/savvy-hq/${path.replace(/^\//, "")}`,
-  ]);
-  return true;
+/**
+ * The statement that queues one email for each of `toIds` who wants update emails, skipping the
+ * sender. For `batch()` alongside the change it reports. `"owner"` means the first Owner.
+ */
+export function notifyStmt(toIds: readonly (number | null | undefined)[] | "owner", title: string, body: string, path: string, fromId: number | null = null): [string, unknown[]] {
+  const to = toIds === "owner" ? null : [...new Set(toIds.filter((id): id is number => !!id))];
+  return [
+    `insert into hq_notify (id, to_id, from_id, title, body, link)
+     select $1::text || '-' || u.id, u.id, $3::int, $4::text, $5::text, $6::text from desk_users u
+     where u.id = any(coalesce($2::int[], array(select id from desk_users where 'Owner' = any(roles) and active order by id limit 1)))
+       and u.active and u.notify_mode not in ('off', 'digest') and u.id is distinct from $3::int
+     returning to_id`,
+    [newId(), to, fromId, title.slice(0, 300), body.slice(0, 4000), `${siteUrl()}/savvy-hq/${path.replace(/^\//, "")}`],
+  ];
 }
 
+/** Queues one email for each person in `toIds` (or the first Owner). One query; returns how many were queued. */
+export async function notifyMany(toIds: readonly (number | null | undefined)[] | "owner", title: string, body: string, path: string, fromId: number | null = null) {
+  if (toIds !== "owner" && !toIds.some((id) => id && id !== fromId)) return 0;
+  const [text, params] = notifyStmt(toIds, title, body, path, fromId);
+  return (await (await db()).query(text, params)).length;
+}
+
+/** Queues one email. `path` is the HQ page it links to, such as "team/leave". */
+export async function notify(toId: number | null | undefined, title: string, body: string, path: string, fromId: number | null = null) {
+  return (await notifyMany([toId], title, body, path, fromId)) > 0;
+}
+
+/** Cached for the request: the frame, the page and its parts share one read. */
+export const ownerId = cache(readOwnerId);
+
 /** The first Owner: where HQ's "Jane" notifications go. */
-export async function ownerId() {
+async function readOwnerId() {
   const rows = await (await db()).query(`select id::int from desk_users where 'Owner' = any(roles) and active order by id limit 1`);
   return rows[0] ? Number(rows[0].id) : null;
 }

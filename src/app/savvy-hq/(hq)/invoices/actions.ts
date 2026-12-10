@@ -7,7 +7,6 @@ import * as fin from "@/lib/hq/finance";
 import { monthName } from "@/lib/hq/finance-model";
 import { type Bank, INV_KINDS, PAY_METHODS, blankInvoice, nextInvNo } from "@/lib/hq/invoice-model";
 import { asCur } from "@/lib/hq/money";
-import { getDeal, getTalent } from "@/lib/hq/talent";
 import { addDays, lagosToday } from "@/lib/hq/work";
 
 // Invoices, payouts and talent bank details: Owner, Admin, Finance and Operations (EA).
@@ -59,14 +58,11 @@ function readInvoice(input: Record<string, unknown>): fin.InvoiceDraft {
 export async function saveInvoiceAction(id: string | null, input: Record<string, unknown>, send = false): Promise<Result> {
   const user = await requireModule("invoices");
   const draft = readInvoice(input);
-  if (id) {
-    const cur = await fin.getInvoice(String(id));
-    if (!cur) return fail("That invoice isn't here any more.");
-    draft.payments = cur.payments; // payments change only through Record payment
-    if (Array.isArray(input.removePayments)) draft.payments = cur.payments.filter((_, n) => !(input.removePayments as number[]).includes(n));
-  }
   try {
-    const iid = await fin.saveInvoice(id ? String(id) : null, draft, user, { send });
+    // An edit keeps the stored payments (they change only through Record payment), less any the
+    // editor removed; one that's gone fails with "That invoice isn't here any more."
+    const keepPayments = id ? (Array.isArray(input.removePayments) ? (input.removePayments as unknown[]).filter((n): n is number => typeof n === "number") : []) : undefined;
+    const iid = await fin.saveInvoice(id ? String(id) : null, draft, user, { send, keepPayments });
     refresh();
     return { ok: true, id: iid, message: send && draft.status === "draft" ? `${draft.no} marked as sent.` : `${draft.no} saved.` };
   } catch (e) {
@@ -76,21 +72,19 @@ export async function saveInvoiceAction(id: string | null, input: Record<string,
 
 export async function setInvoiceVoid(id: string, voided: boolean): Promise<ActionResult> {
   await requireModule("invoices");
-  const inv = await fin.getInvoice(String(id));
-  if (!inv) return fail("That invoice isn't here any more.");
-  await fin.setInvoiceStatus(inv.id, voided ? "void" : "sent");
+  const no = await fin.setInvoiceStatus(String(id), voided ? "void" : "sent");
+  if (no === null) return fail("That invoice isn't here any more.");
   refresh();
-  return { ok: true, message: voided ? `${inv.no} voided.` : `${inv.no} restored.` };
+  return { ok: true, message: voided ? `${no} voided.` : `${no} restored.` };
 }
 
 export async function deleteDraftInvoice(id: string): Promise<ActionResult> {
   await requireModule("invoices");
-  const inv = await fin.getInvoice(String(id));
-  if (!inv) return fail("That invoice isn't here any more.");
-  if (inv.status !== "draft" || inv.payments.length) return fail("Only an unpaid draft can be deleted. Void it instead.");
-  await fin.deleteInvoice(inv.id);
+  const r = await fin.deleteUnpaidDraft(String(id));
+  if (r === "gone") return fail("That invoice isn't here any more.");
+  if (r === "notDraft") return fail("Only an unpaid draft can be deleted. Void it instead.");
   refresh();
-  return { ok: true, message: `${inv.no} deleted.` };
+  return { ok: true, message: `${r.no} deleted.` };
 }
 
 export async function recordPaymentAction(id: string, input: Record<string, unknown>): Promise<ActionResult> {
@@ -122,7 +116,7 @@ export async function retainerPreview(): Promise<Result<{ names: string[]; month
 export async function createRetainersAction(): Promise<ActionResult> {
   const user = await requireModule("invoices");
   const m = monthName(lagosToday().slice(0, 7));
-  const n = await fin.createRetainerDrafts(await fin.getFinSettings(), user, m);
+  const n = await fin.createRetainerDrafts(null, user, m);
   refresh();
   return n ? { ok: true, message: `${n} draft${n === 1 ? "" : "s"} created. Review and send them.` } : { ok: true, message: `Every monthly client already has an invoice for ${m}.` };
 }
@@ -130,14 +124,12 @@ export async function createRetainersAction(): Promise<ActionResult> {
 /** "Invoice the brand" or "Invoice talent for commission" from a deal: makes a draft and returns its id. */
 export async function invoiceFromDeal(dealId: string): Promise<Result> {
   const user = await requireModule("invoices");
-  const deal = await getDeal(String(dealId));
-  if (!deal) return fail("That deal isn't here any more.");
-  const talent = deal.talentId ? await getTalent(deal.talentId) : null;
+  const { found, settings, used } = await fin.dealInvoiceInputs(String(dealId));
+  if (!found) return fail("That deal isn't here any more.");
+  const { deal, talent } = found;
   const today = lagosToday();
-  const settings = await fin.getFinSettings();
   const pct = Number(deal.commissionPct) || Number(talent?.commission) || 20;
   const fee = Number(deal.fee) || 0;
-  const used = await fin.usedInvoiceNumbers();
   const base = blankInvoice("client", today, settings, addDays);
   let draft: fin.InvoiceDraft;
   if (deal.payFlow === "direct") {

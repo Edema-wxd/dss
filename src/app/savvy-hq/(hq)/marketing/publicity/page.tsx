@@ -4,8 +4,8 @@ import { PublicityView } from "@/components/hq/publicity";
 import { NotConfiguredError } from "@/lib/desk/db";
 import { requireModule } from "@/lib/desk/auth";
 import { loadWork } from "@/lib/hq/load";
-import { listClientsFull } from "@/lib/hq/sales";
-import { listMedia, listPitches, listTalents } from "@/lib/hq/talent";
+import { listClients } from "@/lib/hq/data";
+import { listMedia, listPitches, listTalentNames } from "@/lib/hq/talent";
 import { MarketingTabs } from "../tabs";
 
 export default function PublicityPage() {
@@ -23,7 +23,8 @@ async function Publicity() {
   let user;
   try {
     user = await requireModule("marketing");
-    const [w, media, pitches, clients, talents] = await Promise.all([loadWork(user), listMedia(), listPitches(), listClientsFull(), listTalents()]);
+    // listClients is the list loadWork already read this render; talents need only their names
+    const [w, media, pitches, clients, talents] = await Promise.all([loadWork(user), listMedia(), listPitches(), listClients(), listTalentNames()]);
     const forOpts: [string, string][] = [
       ["dss", "Digital Savvy Studios"],
       ["jane", "Janefrances (personal brand)"],

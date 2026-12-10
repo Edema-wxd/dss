@@ -3,10 +3,11 @@ import { DeskSetupNotice } from "@/components/desk/setup-notice";
 import { KpisView } from "@/components/hq/kpis";
 import { ReportSlot } from "@/components/hq/report-slot";
 import { PageHeader } from "@/components/hq/shell";
-import { NotConfiguredError } from "@/lib/desk/db";
+import { NotConfiguredError, db } from "@/lib/desk/db";
 import { requireModule } from "@/lib/desk/auth";
+import { readAll } from "@/lib/driver";
 import { canManageKpis, isOwner } from "@/lib/hq/access";
-import { kpiStates, listKpis, listPeople, listProposals } from "@/lib/hq/data";
+import { kpiStates, kpisRead, peopleRead, proposalsRead } from "@/lib/hq/data";
 import { KPI_TEMPLATES } from "@/lib/hq/work";
 
 export default function KpisPage() {
@@ -28,7 +29,8 @@ async function Kpis() {
     const user = await requireModule("kpis");
     const manage = canManageKpis(user.roles);
     const owner = isOwner(user.roles);
-    const [people, kpis, proposals] = await Promise.all([listPeople(), listKpis(), listProposals(owner ? undefined : user.id)]);
+    // the team, the KPIs and the proposals in one round trip, then the numbers in one more
+    const [people, kpis, proposals] = await readAll(await db(), [peopleRead, kpisRead, proposalsRead(owner ? undefined : user.id)]);
     const me = people.find((p) => p.id === user.id);
     // managers see the whole team; everyone else sees only themselves
     const shown = people.filter((p) => p.active && (manage || p.id === user.id));

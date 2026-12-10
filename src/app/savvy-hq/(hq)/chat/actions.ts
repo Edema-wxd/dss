@@ -21,10 +21,11 @@ import {
   parseMentions,
   plainOf,
   slugOf,
-  toggleReaction,
 } from "@/lib/hq/chat-model";
 import * as data from "@/lib/hq/data";
-import { notify } from "@/lib/hq/notify";
+import { db } from "@/lib/desk/db";
+import { readAll } from "@/lib/driver";
+import { notifyMany } from "@/lib/hq/notify";
 import * as push from "@/lib/hq/push";
 import { isPushMode } from "@/lib/hq/push-model";
 import { lagosToday, longDate } from "@/lib/hq/work";
@@ -37,20 +38,15 @@ const fail = (error: string): ActionResult => ({ ok: false, error });
 const first = (n: string) => n.split(" ")[0] || n;
 const EMOJI = new Set([...QUICK_REACT, ...EMOJI_SET]);
 
-async function channelFor(id: string) {
-  const c = await chat.getChannel(String(id));
-  return c && !c.archived ? c : null;
-}
-
 export type ChannelLoad = { channel: string; messages: Message[]; readAt: string; channels: Channel[] };
 
 /** Opens a channel: its latest messages, and where this person had read up to before opening it. */
 export async function openChannel(id: string): Promise<ChannelLoad | null> {
   const user = await requireModule("chat");
-  const channels = await chat.listChannels(user.id);
+  // the messages are read alongside the list, and dropped if the channel isn't in it
+  const [channels, messages] = await readAll(await db(), [chat.channelsRead(user.id), chat.messagesRead(String(id))]);
   const c = channels.find((x) => x.id === id);
   if (!c) return null;
-  const messages = await chat.listMessages(id);
   return { channel: id, messages, readAt: c.readAt, channels };
 }
 
@@ -59,19 +55,26 @@ export type Poll = { changed: Message[]; channels: Channel[] };
 /** What changed in the open channel since `since`, plus the channel list for unread dots. */
 export async function poll(id: string | null, since: string): Promise<Poll> {
   const user = await requireModule("chat");
-  const [changed, channels] = await Promise.all([id && since ? chat.changedSince(id, since) : Promise.resolve([]), chat.listChannels(user.id)]);
+  const none = { stmts: [], map: () => [] as Message[] };
+  // one round trip: this runs every few seconds for everyone with Messages open
+  const [changed, channels] = await readAll(await db(), [id && since ? chat.changedSinceRead(id, since) : none, chat.channelsRead(user.id)]);
   return { changed, channels };
 }
 
 export async function markRead(id: string, at: string) {
   const user = await requireModule("chat");
-  if (!/^\d{4}-\d{2}-\d{2}T/.test(at) || !(await chat.getChannel(id))) return;
-  await chat.markRead(user.id, id, at);
+  if (!/^\d{4}-\d{2}-\d{2}T/.test(at)) return;
+  // skips a channel that's gone, in the same statement
+  await chat.markRead(user.id, String(id), at);
 }
 
 export async function sendMessage(id: string, input: { text?: unknown; reply?: unknown; files?: unknown }): Promise<ActionResult & { msg?: Message }> {
   const user = await requireModule("chat");
-  const c = await channelFor(id);
+  // the channel, the team (for @mentions) and the message replied to, in one round trip
+  const replyTo = input.reply ? String(input.reply) : null;
+  const none = { stmts: [], map: () => null };
+  const [ch, people, replied] = await readAll(await db(), [chat.channelRead(String(id)), chat.membersRead, replyTo ? chat.messageRead(id, replyTo) : none]);
+  const c = ch && !ch.archived ? ch : null;
   if (!c) return fail("That channel is gone.");
   if (!canPost(c, user.roles)) return fail(`Only the owner and admins post in ${c.name}.`);
   const text = String(input.text ?? "").replace(/\s+$/, "").slice(0, 8000);
@@ -80,13 +83,12 @@ export async function sendMessage(id: string, input: { text?: unknown; reply?: u
     .slice(0, 6)
     .map((f) => ({ key: f.key, name: String(f.name).slice(0, 200), type: String(f.type).slice(0, 100), size: Number(f.size) || 0 }));
   if (!text.trim() && !files.length) return fail("Write something first.");
-  const reply = input.reply && (await chat.getMessage(id, String(input.reply))) ? String(input.reply) : null;
-  const people = await chat.listMembers();
+  const reply = replied ? replyTo : null;
   const { mentions, everyone } = parseMentions(text, people, user.id, chatAdmin(user.roles));
+  // also marks the channel read for the sender up to their message
   const msg = await chat.addMessage(id, { by: user.id, text, files, mentions, everyone, reply });
-  await chat.markRead(user.id, id, msg.at);
   const who = everyone ? people.filter((p) => p.id !== user.id).map((p) => p.id) : mentions;
-  for (const to of who.slice(0, 40)) await notify(to, `${user.name} mentioned you in ${c.name}`, plainOf(text).slice(0, 240), `chat?c=${id}`, user.id);
+  await notifyMany(who.slice(0, 40), `${user.name} mentioned you in ${c.name}`, plainOf(text).slice(0, 240), `chat?c=${id}`, user.id);
   // push notifications go out after the reply, so sending never waits on the push services
   after(() => push.pushMessage({ id: c.id, name: c.name }, { id: user.id, name: user.name }, { by: user.id, text, files, mentions, everyone }));
   return { ok: true, msg };
@@ -117,55 +119,44 @@ export async function pushState(endpoint: unknown) {
   return push.deviceMode(user.id, String(endpoint ?? "").slice(0, 1100));
 }
 
-async function mine(id: string, mid: string, allowAdmin: boolean) {
-  const user = await requireModule("chat");
-  const m = await chat.getMessage(id, mid);
-  if (!m || m.deleted) return { user, m: null };
-  return { user, m: m.by === user.id || (allowAdmin && chatAdmin(user.roles)) ? m : null };
-}
-
 export async function editMessage(id: string, mid: string, text: string): Promise<ActionResult> {
-  const { user, m } = await mine(id, mid, false);
+  const user = await requireModule("chat");
+  const [found, people] = await readAll(await db(), [chat.messageRead(id, mid), chat.membersRead]);
+  const m = found && !found.deleted && found.by === user.id ? found : null;
   if (!m) return fail("You can only edit your own messages.");
   const t = String(text ?? "").replace(/\s+$/, "").slice(0, 8000);
   if (!t.trim() && !m.files.length) return fail("A message can't be empty. Delete it instead.");
-  const { mentions, everyone } = parseMentions(t, await chat.listMembers(), user.id, chatAdmin(user.roles));
+  const { mentions, everyone } = parseMentions(t, people, user.id, chatAdmin(user.roles));
   await chat.editMessage(id, mid, t, mentions, everyone);
   return { ok: true };
 }
 
+// The changes below check who may make them inside the one statement that makes them.
+const changer = (user: { id: number; roles: string[] }) => ({ id: user.id, admin: chatAdmin(user.roles) });
+
 export async function deleteMessage(id: string, mid: string): Promise<ActionResult> {
-  const { m } = await mine(id, mid, true);
-  if (!m) return fail("You can only delete your own messages.");
-  await chat.deleteMessage(id, mid);
-  const c = await chat.getChannel(id);
-  if (c?.pins.includes(mid)) await chat.setPins(id, c.pins.filter((p) => p !== mid));
+  const user = await requireModule("chat");
+  if (!(await chat.deleteMessage(id, mid, changer(user)))) return fail("You can only delete your own messages.");
   return { ok: true, message: "Message deleted." };
 }
 
 export async function react(id: string, mid: string, emoji: string): Promise<ActionResult> {
   const user = await requireModule("chat");
   if (!EMOJI.has(emoji)) return fail("Pick one of the emoji.");
-  const m = await chat.getMessage(id, mid);
-  if (!m || m.deleted) return fail("That message is gone.");
-  await chat.setReactions(id, mid, toggleReaction(m.reactions, emoji, user.id));
+  if (!(await chat.react(id, mid, emoji, user.id))) return fail("That message is gone.");
   return { ok: true };
 }
 
 export async function gotIt(id: string, mid: string): Promise<ActionResult> {
   const user = await requireModule("chat");
-  const c = await channelFor(id);
-  if (!c?.announce) return fail("Only announcements take a Got it.");
-  await chat.ack(id, mid, user.id);
+  if (!(await chat.ack(String(id), mid, user.id))) return fail("Only announcements take a Got it.");
   return { ok: true };
 }
 
 export async function togglePin(id: string, mid: string): Promise<ActionResult> {
-  const { m } = await mine(id, mid, true);
-  if (!m) return fail("You can pin your own messages. The owner and admins can pin any.");
-  const c = (await chat.getChannel(id))!;
-  const had = c.pins.includes(mid);
-  await chat.setPins(id, had ? c.pins.filter((p) => p !== mid) : [...c.pins, mid]);
+  const user = await requireModule("chat");
+  const had = await chat.togglePin(id, mid, changer(user));
+  if (had === null) return fail("You can pin your own messages. The owner and admins can pin any.");
   return { ok: true, message: had ? "Unpinned." : "Pinned to the top of the channel." };
 }
 
@@ -173,7 +164,7 @@ export async function togglePin(id: string, mid: string): Promise<ActionResult> 
 export async function messageToTask(id: string, mid: string): Promise<ActionResult> {
   const user = await requireModule("chat");
   if (!canUse(user.roles, "tasks")) return fail("You don't have Tasks.");
-  const [c, m, people] = await Promise.all([chat.getChannel(id), chat.getMessage(id, mid), chat.listMembers()]);
+  const [c, m, people] = await readAll(await db(), [chat.channelRead(id), chat.messageRead(id, mid), chat.membersRead]);
   if (!c || !m || m.deleted) return fail("That message is gone.");
   const by = people.find((p) => p.id === m.by)?.name ?? "Someone";
   const t = plainOf(m.text) || m.files[0]?.name || "Follow up";
@@ -215,8 +206,7 @@ export async function saveChannel(id: string | null, input: Record<string, unkno
 
 export async function setMute(id: string, muted: boolean): Promise<ActionResult> {
   const user = await requireModule("chat");
-  if (!(await chat.getChannel(id))) return fail("That channel is gone.");
-  await chat.setMuted(user.id, id, muted);
+  if (!(await chat.setMuted(user.id, String(id), muted))) return fail("That channel is gone.");
   return { ok: true, message: muted ? "Muted. It won't count towards your unread badge." : "Unmuted." };
 }
 
