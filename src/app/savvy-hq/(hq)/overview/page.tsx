@@ -7,11 +7,12 @@ import { Bar, Pill } from "@/components/hq/kit";
 import { ClearBlocker } from "@/components/hq/overview-bits";
 import { ReportSlot } from "@/components/hq/report-slot";
 import { PageHeader } from "@/components/hq/shell";
-import { NotConfiguredError } from "@/lib/desk/db";
+import { NotConfiguredError, db } from "@/lib/desk/db";
 import { requireModule } from "@/lib/desk/auth";
 import { canUse, isOwner, seesMoney } from "@/lib/hq/access";
-import { getGeneral, getStandups, kpiStates, listClients, listContacts, listKpis, listPeople, listTasks, liveDeals } from "@/lib/hq/data";
-import { loadBooks } from "@/lib/hq/finance";
+import { type Read, combine, readAll } from "@/lib/driver";
+import { contactsRead, generalRead, getStandups, kpiStates, listClients, listKpis, listPeople, liveDeals, tasksRead } from "@/lib/hq/data";
+import { type LoadedBooks, booksRead } from "@/lib/hq/finance";
 import { finance } from "@/lib/hq/finance-model";
 import { CURRENCIES, byCur } from "@/lib/hq/money";
 import { addDays, compactEach, compactMoney, compactNaira, lagosToday, longDate, personScore, relDay } from "@/lib/hq/work";
@@ -54,23 +55,24 @@ async function Overview() {
   try {
     const user = await requireModule("overview");
     const today = lagosToday();
-    const [people, standups, tasks, contacts, clients, deals, kpis] = await Promise.all([
+    // Everything starts at once. Money tiles for anyone with Invoices access (HQ's finOK); without
+    // Finance they count invoices only. Tasks, contacts, the books and the monthly goal come in one round trip.
+    const figures: Read<{ books: LoadedBooks; goal: number } | null> = canUse(user.roles, "invoices")
+      ? combine([booksRead(canUse(user.roles, "finance"), today), generalRead], ([books, general]) => ({ books, goal: Number(general.monthlyGoal) || 20000000 }))
+      : combine([], () => null);
+    const [[tasks, contacts, numbers], people, standups, clients, deals, kpis, contracts] = await Promise.all([
+      db().then((q) => readAll(q, [tasksRead({ doneSince: addDays(today, -6) }), contactsRead(), figures])),
       listPeople(),
       getStandups(today),
-      listTasks({ doneSince: addDays(today, -6) }),
-      listContacts(),
       listClients(),
       liveDeals(),
-      listKpis(),
+      listKpis().then((k) => kpiStates(k, today)),
+      canUse(user.roles, "contracts") ? listContracts() : null,
     ]);
-    const contractAlerts = canUse(user.roles, "contracts")
-      ? (await listContracts()).map((c) => ({ c, s: contractState(c, today) })).filter(({ s }) => s.k === "decide" || s.k === "lapsed")
-      : [];
-    // Money tiles for anyone with Invoices access (HQ's finOK); without Finance they count invoices only.
+    const contractAlerts = contracts ? contracts.map((c) => ({ c, s: contractState(c, today) })).filter(({ s }) => s.k === "decide" || s.k === "lapsed") : [];
     // One set of figures per account; naira leads, dollars and pounds show underneath when there's any.
-    const books = canUse(user.roles, "invoices") ? await loadBooks({ ledger: canUse(user.roles, "finance") }, today) : null;
-    const fin = books ? { accounts: CURRENCIES.map((c) => finance(books, c).finStats()), goal: Number((await getGeneral()).monthlyGoal) || 20000000 } : null;
-    v = { user, today, people: people.filter((p) => p.active), standups, tasks, contacts, clients, deals, contractAlerts, kpis: await kpiStates(kpis, today), fin };
+    const fin = numbers ? { accounts: CURRENCIES.map((c) => finance(numbers.books, c).finStats()), goal: numbers.goal } : null;
+    v = { user, today, people: people.filter((p) => p.active), standups, tasks, contacts, clients, deals, contractAlerts, kpis, fin };
   } catch (e) {
     if (e instanceof NotConfiguredError) return <DeskSetupNotice />;
     throw e;

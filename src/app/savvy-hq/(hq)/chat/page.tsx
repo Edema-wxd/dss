@@ -2,7 +2,8 @@ import { Suspense } from "react";
 import { connection } from "next/server";
 import { DeskSetupNotice } from "@/components/desk/setup-notice";
 import { ChatView } from "@/components/hq/chat";
-import { NotConfiguredError } from "@/lib/desk/db";
+import { NotConfiguredError, db } from "@/lib/desk/db";
+import { readAll } from "@/lib/driver";
 import { requireModule } from "@/lib/desk/auth";
 import { canUse, isOwner } from "@/lib/hq/access";
 import * as chat from "@/lib/hq/chat";
@@ -27,13 +28,20 @@ async function Chat({ searchParams }: Pick<PageProps<"/savvy-hq/chat">, "searchP
   try {
     await connection();
     const user = await requireModule("chat");
-    // HQ's five channels, the first time anyone opens Messages
-    await chat.seedChannels((await ownerId()) ?? user.id);
     const sp = await searchParams;
-    const [channels, members] = await Promise.all([chat.listChannels(user.id), chat.listMembers()]);
+    // the channel list is the one the nav's unread badge already read; the team and the likely
+    // channel's messages come in one more round trip
+    const guess = typeof sp.c === "string" && sp.c ? sp.c : "general";
+    const [listed, [members, guessed]] = await Promise.all([chat.listChannels(user.id), readAll(await db(), [chat.membersRead, chat.messagesRead(guess)])]);
+    let channels = listed;
+    if (!channels.length) {
+      // HQ's five channels, the first time anyone opens Messages
+      await chat.seedChannels((await ownerId()) ?? user.id);
+      channels = await chat.readListChannels(user.id);
+    }
     const live = channels.filter((c) => !c.archived);
     const pick = live.find((c) => c.id === sp.c) ?? live.find((c) => c.id === "general") ?? live[0];
-    const messages = pick ? await chat.listMessages(pick.id) : [];
+    const messages = !pick ? [] : pick.id === guess && guessed.length ? guessed : await chat.listMessages(pick.id);
     props = {
       me: { id: user.id, name: user.name, admin: chatAdmin(user.roles), poster: postsAnnouncements(user.roles), owner: isOwner(user.roles), tasks: canUse(user.roles, "tasks") },
       today: lagosToday(),

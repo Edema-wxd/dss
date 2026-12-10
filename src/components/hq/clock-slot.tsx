@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import { connection } from "next/server";
 import { currentUser } from "@/lib/desk/auth";
 import { canUse } from "@/lib/hq/access";
-import { getDay, openPastDays } from "@/lib/hq/time";
+import { clockState } from "@/lib/hq/time";
 import { lagosToday } from "@/lib/hq/work";
 import { Clock } from "./time";
 
@@ -13,8 +13,8 @@ async function ClockLoader() {
   const user = await currentUser().catch(() => null);
   if (!user || !canUse(user.roles, "time")) return null;
   const today = lagosToday();
-  const [day, missed] = await Promise.all([getDay(user.id, today), openPastDays(user.id, today)]);
-  return <Clock day={day} missed={missed[0]?.day ?? null} serverNow={new Date().toISOString()} />;
+  const { day, missed } = await clockState(user.id, today);
+  return <Clock day={day} missed={missed} serverNow={new Date().toISOString()} />;
 }
 
 export function ClockSlot() {

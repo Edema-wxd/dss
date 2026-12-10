@@ -23,15 +23,17 @@ export async function saveProfile(input: Record<string, unknown>): Promise<Actio
   const notifyEmail = text(input.notifyEmail, 200);
   if (notifyEmail && !emailOk(notifyEmail)) return fail("That notification email doesn't look right.");
   const hours = numIn(input.hours, 1, 12);
-  await data.updateProfile(user.id, {
-    name,
-    title: text(input.title, 120),
-    hours: hours === undefined ? null : Math.round(hours),
-    whatsapp: text(input.whatsapp, 30).replace(/[^\d+]/g, ""),
-    notifyEmail,
-    notifyMode: ["instant", "digest", "off"].includes(String(input.notifyMode)) ? String(input.notifyMode) : "instant",
-  });
-  await store.audit({ actor: name, actorEmail: user.email, action: "settings.profile", target: user.email, summary: `${name} updated their profile`, changes: null });
+  await data.batch([
+    data.updateProfileStmt(user.id, {
+      name,
+      title: text(input.title, 120),
+      hours: hours === undefined ? null : Math.round(hours),
+      whatsapp: text(input.whatsapp, 30).replace(/[^\d+]/g, ""),
+      notifyEmail,
+      notifyMode: ["instant", "digest", "off"].includes(String(input.notifyMode)) ? String(input.notifyMode) : "instant",
+    }),
+    data.auditStmt({ actor: name, actorEmail: user.email, action: "settings.profile", target: user.email, summary: `${name} updated their profile` }),
+  ]);
   refresh();
   return { ok: true, message: "Profile saved." };
 }
@@ -46,22 +48,24 @@ export async function saveGoals(input: Record<string, unknown>): Promise<ActionR
   if ((start && !TIME.test(start)) || (end && !TIME.test(end))) return fail("Use 24-hour times like 09:00.");
   const link = text(input.studioDesk, 500);
   if (link && !/^https:\/\//.test(link)) return fail("The Studio Desk link must start with https://");
-  await data.patchGeneral(
-    {
-      monthlyGoal: numIn(input.monthlyGoal, 0, 1e13),
-      annualGoal: numIn(input.annualGoal, 0, 1e14),
-      studioDesk: link,
-      workday: {
-        ...(start ? { start } : {}),
-        ...(end ? { end } : {}),
-        ...(numIn(input.fullHours, 1, 16) !== undefined ? { fullHours: numIn(input.fullHours, 1, 16) } : {}),
-        ...(numIn(input.halfHours, 0.5, 12) !== undefined ? { halfHours: numIn(input.halfHours, 0.5, 12) } : {}),
-        ...(numIn(input.grace, 0, 120) !== undefined ? { grace: numIn(input.grace, 0, 120) } : {}),
+  await data.batch([
+    data.patchGeneralStmt(
+      {
+        monthlyGoal: numIn(input.monthlyGoal, 0, 1e13),
+        annualGoal: numIn(input.annualGoal, 0, 1e14),
+        studioDesk: link,
+        workday: {
+          ...(start ? { start } : {}),
+          ...(end ? { end } : {}),
+          ...(numIn(input.fullHours, 1, 16) !== undefined ? { fullHours: numIn(input.fullHours, 1, 16) } : {}),
+          ...(numIn(input.halfHours, 0.5, 12) !== undefined ? { halfHours: numIn(input.halfHours, 0.5, 12) } : {}),
+          ...(numIn(input.grace, 0, 120) !== undefined ? { grace: numIn(input.grace, 0, 120) } : {}),
+        },
       },
-    },
-    user.id,
-  );
-  await store.audit({ actor: user.name, actorEmail: user.email, action: "settings.hq", target: "settings/general", summary: "Changed the goals or working hours", changes: null });
+      user.id,
+    ),
+    data.auditStmt({ actor: user.name, actorEmail: user.email, action: "settings.hq", target: "settings/general", summary: "Changed the goals or working hours" }),
+  ]);
   refresh();
   return { ok: true, message: "Saved." };
 }

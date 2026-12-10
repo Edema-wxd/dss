@@ -1,5 +1,7 @@
 import { requireModule } from "@/lib/desk/auth";
-import { getFinSettings, getInvoice } from "@/lib/hq/finance";
+import { db } from "@/lib/desk/db";
+import { readAll } from "@/lib/driver";
+import { finSettingsRead, invoiceRead } from "@/lib/hq/finance";
 import { pdfFrom, storePdf } from "@/lib/hq/pdf-store";
 import { lagosToday } from "@/lib/hq/work";
 
@@ -10,9 +12,9 @@ import { lagosToday } from "@/lib/hq/work";
 export async function GET(_req: Request, ctx: RouteContext<"/savvy-hq/invoices/[id]/pdf">) {
   await requireModule("invoices");
   const { id } = await ctx.params;
-  const inv = await getInvoice(id);
+  const [inv, settings] = await readAll(await db(), [invoiceRead(id), finSettingsRead]);
   if (!inv) return Response.json({ error: "That invoice isn't here any more." }, { status: 404 });
-  return Response.json({ inv, settings: await getFinSettings(), today: lagosToday() }, { headers: { "cache-control": "private, no-store" } });
+  return Response.json({ inv, settings, today: lagosToday() }, { headers: { "cache-control": "private, no-store" } });
 }
 
 export async function POST(req: Request, ctx: RouteContext<"/savvy-hq/invoices/[id]/pdf">) {

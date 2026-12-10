@@ -4,7 +4,8 @@ import { refresh } from "next/cache";
 import type { ActionResult } from "@/app/savvy-hq/actions";
 import { requireModule, requireUser, type DeskUser } from "@/lib/desk/auth";
 import { seesMoney } from "@/lib/hq/access";
-import * as data from "@/lib/hq/data";
+import { db } from "@/lib/desk/db";
+import { readAll } from "@/lib/driver";
 import * as sales from "@/lib/hq/sales";
 import { CURRENCIES, FOLLOW_UP_IN, QUICK_TOUCHES, REL_TYPES, SERVICES, SOURCES, TOUCH_TYPES, label, stageAfterTouch, stagesFor } from "@/lib/hq/sales-model";
 import { addDays, lagosToday, relDay } from "@/lib/hq/work";
@@ -12,10 +13,16 @@ import { addDays, lagosToday, relDay } from "@/lib/hq/work";
 const fail = (error: string): ActionResult => ({ ok: false, error });
 const text = (v: unknown, max = 300) => String(v ?? "").slice(0, max).trim();
 const date = (v: unknown) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v ?? "")) ? String(v) : "");
-const log = (u: DeskUser, id: string, type: string, t: string) => sales.logActivity(u, "contact", id, type, t);
+/** A line on the contact's timeline, for `batch()` with the change it records. */
+const logStmt = (u: DeskUser, id: string, type: string, t: string) => sales.activityStmt(u, "contact", id, type, t);
+const only = (s: sales.Stmt | null) => (s ? [s] : []);
 
-/** Cleans the contact form. Value and currency only change for roles that see money. */
-async function readContact(user: DeskUser, input: Record<string, unknown>, kind: string) {
+/** The contact, and whether the owner the form names is active, in one round trip. */
+const contactAndOwner = async (id: string, input: Record<string, unknown>) =>
+  readAll(await db(), [sales.contactRead(id), sales.activePeopleRead("ownerId" in input ? [input.ownerId] : [])]);
+
+/** Cleans the contact form. Value and currency only change for roles that see money. `active` checks the owner (activePeopleRead). */
+function readContact(user: DeskUser, input: Record<string, unknown>, kind: string, active: Set<number>) {
   const out: Partial<sales.Contact> = {};
   const has = (k: string) => k in input;
   for (const k of ["name", "company", "role", "industry", "email", "phone", "whatsapp", "instagram", "linkedin", "website", "location", "nextAction"] as const)
@@ -24,7 +31,7 @@ async function readContact(user: DeskUser, input: Record<string, unknown>, kind:
     const stages = stagesFor(kind);
     out.stage = stages.some(([k]) => k === input.stage) ? String(input.stage) : stages[0][0];
   }
-  if (has("ownerId")) out.ownerId = input.ownerId === "" || input.ownerId === null ? null : ((await data.listPeople()).find((p) => p.id === Number(input.ownerId) && p.active)?.id ?? null);
+  if (has("ownerId")) out.ownerId = sales.activePerson(input.ownerId, active);
   if (has("nextDate")) out.nextDate = date(input.nextDate);
   if (has("service")) out.service = (SERVICES as readonly string[]).includes(String(input.service)) ? String(input.service) : "";
   if (has("relType")) out.relType = (REL_TYPES as readonly string[]).includes(String(input.relType)) ? String(input.relType) : "Brand";
@@ -42,36 +49,38 @@ async function readContact(user: DeskUser, input: Record<string, unknown>, kind:
 export async function addContact(input: Record<string, unknown>): Promise<ActionResult> {
   const user = await requireModule("crm");
   const kind = input.kind === "talent" ? "talent" : "sales";
-  const c = await readContact(user, input, kind);
+  const c = readContact(user, input, kind, "ownerId" in input ? await sales.activePeople([input.ownerId]) : new Set());
   if (!c.name) return fail("Add the contact's name.");
-  const id = await sales.createContact(
+  // the contact and its first timeline line, in one round trip
+  await sales.createContact(
     { kind, stage: stagesFor(kind)[0][0], ownerId: user.id, currency: "NGN", whatsapp: c.phone, nextDate: addDays(lagosToday(), 1), ...c, name: c.name },
     user.id,
+    (id) => [logStmt(user, id, "update", `Added ${kind === "talent" ? "to talent relationships" : "as a sales lead"}`)],
   );
-  await log(user, id, "update", `Added ${kind === "talent" ? "to talent relationships" : "as a sales lead"}`);
   refresh();
   return { ok: true, message: "Contact added." };
 }
 
 export async function saveContact(id: string, input: Record<string, unknown>): Promise<ActionResult> {
   const user = await requireModule("crm");
-  const before = await sales.getContact(String(id));
+  const [before, active] = await contactAndOwner(String(id), input);
   if (!before) return fail("That contact isn't there any more.");
-  const c = await readContact(user, input, before.kind);
+  const c = readContact(user, input, before.kind, active);
   if ("name" in c && !c.name) return fail("The contact needs a name.");
   if (c.stage && c.stage !== before.stage && c.stage === "won") c.wonAt = new Date().toISOString();
-  await sales.updateContact(before.id, c);
-  if (c.stage && c.stage !== before.stage) await log(user, before.id, "stage", `Moved to ${label(stagesFor(before.kind), c.stage)}`);
+  await (await db()).batch([
+    ...only(sales.updateContactStmt(before.id, c)),
+    ...(c.stage && c.stage !== before.stage ? [logStmt(user, before.id, "stage", `Moved to ${label(stagesFor(before.kind), c.stage)}`)] : []),
+  ]);
   refresh();
   return { ok: true, message: "Saved" };
 }
 
 export async function removeContact(id: string): Promise<ActionResult> {
   const user = await requireModule("crm");
-  const c = await sales.getContact(String(id));
-  if (!c) return fail("That contact isn't there any more.");
-  await sales.deleteContact(c.id);
-  await log(user, c.id, "update", `Deleted the contact ${c.name}`);
+  // deleted and logged in one statement
+  if (!(await sales.deleteWithActivity("hq_contacts", String(id), user, "contact", "update", `'Deleted the contact ' || d.name`)))
+    return fail("That contact isn't there any more.");
   refresh();
   return { ok: true, message: "Contact deleted." };
 }
@@ -86,9 +95,11 @@ export async function logTouch(id: string, type: string, note: string, nextIn: s
   const patch: Partial<sales.Contact> = { lastTouch: new Date().toISOString(), stage: stageAfterTouch(c.kind, c.stage, t) };
   if (nextIn === "none") patch.nextDate = "";
   else if (nextIn !== "keep" && FOLLOW_UP_IN.some(([k]) => k === nextIn)) patch.nextDate = addDays(lagosToday(), Number(nextIn));
-  await sales.updateContact(c.id, patch);
-  await log(user, c.id, t, what);
-  if (patch.stage !== c.stage) await log(user, c.id, "stage", `Moved to ${label(stagesFor(c.kind), patch.stage)}`);
+  await (await db()).batch([
+    ...only(sales.updateContactStmt(c.id, patch)),
+    logStmt(user, c.id, t, what),
+    ...(patch.stage !== c.stage ? [logStmt(user, c.id, "stage", `Moved to ${label(stagesFor(c.kind), patch.stage)}`)] : []),
+  ]);
   refresh();
   return { ok: true, message: "Logged." };
 }
@@ -102,8 +113,16 @@ export async function quickTouch(id: string, key: string): Promise<ActionResult>
   if (!q) return fail("Unknown follow-up.");
   const [, , type, what, days] = q;
   const next = addDays(lagosToday(), days);
-  await sales.updateContact(c.id, { lastTouch: new Date().toISOString(), nextDate: next, stage: c.kind === "talent" ? (c.stage === "topitch" ? "pitched" : c.stage) : ["new", "research"].includes(c.stage) ? "contacted" : c.stage });
-  await log(user, c.id, type, what);
+  await (await db()).batch([
+    ...only(
+      sales.updateContactStmt(c.id, {
+        lastTouch: new Date().toISOString(),
+        nextDate: next,
+        stage: c.kind === "talent" ? (c.stage === "topitch" ? "pitched" : c.stage) : ["new", "research"].includes(c.stage) ? "contacted" : c.stage,
+      }),
+    ),
+    logStmt(user, c.id, type, what),
+  ]);
   refresh();
   return { ok: true, message: `Logged. Next follow-up ${relDay(next, lagosToday()).toLowerCase()}.` };
 }
@@ -114,8 +133,10 @@ export async function moveContactKind(id: string): Promise<ActionResult> {
   const c = await sales.getContact(String(id));
   if (!c) return fail("That contact isn't there any more.");
   const kind = c.kind === "talent" ? "sales" : "talent";
-  await sales.updateContact(c.id, { kind, stage: stagesFor(kind)[0][0] });
-  await log(user, c.id, "update", `Moved to ${kind === "talent" ? "talent relationships" : "DSS sales"}`);
+  await (await db()).batch([
+    ...only(sales.updateContactStmt(c.id, { kind, stage: stagesFor(kind)[0][0] })),
+    logStmt(user, c.id, "update", `Moved to ${kind === "talent" ? "talent relationships" : "DSS sales"}`),
+  ]);
   refresh();
   return { ok: true, message: `Moved to ${kind === "talent" ? "talent relationships" : "DSS sales"}.` };
 }

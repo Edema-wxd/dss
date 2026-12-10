@@ -92,8 +92,11 @@ export async function pushMessage(channel: { id: string; name: string }, sender:
     );
     report.sent = ok.length;
     report.gone = gone.length;
-    if (gone.length) await q.query(`delete from hq_push_subs where endpoint = any($1::text[])`, [gone]);
-    if (ok.length) await q.query(`update hq_push_subs set last_ok = now() where endpoint = any($1::text[])`, [ok]);
+    // forget the gone devices and note the ones that worked, in one round trip
+    const tidy: [string, unknown[]][] = [];
+    if (gone.length) tidy.push([`delete from hq_push_subs where endpoint = any($1::text[])`, [gone]]);
+    if (ok.length) tidy.push([`update hq_push_subs set last_ok = now() where endpoint = any($1::text[])`, [ok]]);
+    await q.batch(tidy);
   } catch {
     report.failed++;
   }

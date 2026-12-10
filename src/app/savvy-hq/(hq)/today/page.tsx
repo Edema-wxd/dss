@@ -1,18 +1,20 @@
 import { Suspense } from "react";
+import { connection } from "next/server";
 import { DeskSetupNotice } from "@/components/desk/setup-notice";
 import { TodayView } from "@/components/hq/today";
-import { NotConfiguredError } from "@/lib/desk/db";
+import { NotConfiguredError, db } from "@/lib/desk/db";
 import { requireModule } from "@/lib/desk/auth";
-import { getStandups, kpiStates, listClients, listContacts, listKpis, listPeople, listTasks } from "@/lib/hq/data";
+import { type Read, readAll } from "@/lib/driver";
+import { contactsRead, kpiStates, listClients, listKpis, listPeople, standupRead, tasksRead } from "@/lib/hq/data";
 import { loadWork } from "@/lib/hq/load";
 import { loadRoleDesk } from "@/lib/hq/role-desk-load";
 import { contactNoMoney } from "@/lib/hq/money-filter";
-import { addDays, lagosHour } from "@/lib/hq/work";
+import { addDays, lagosHour, lagosToday } from "@/lib/hq/work";
 
 import { BUILT, MODULES, canUse, isOwner, modulesFor, seesMoney, withBorrowed } from "@/lib/hq/access";
 import { listLeave, listTeamPatterns } from "@/lib/hq/leave";
 import { type LeaveItem, coveringFor, dayMode, isShift, lvLabel, onLeave, readyForOwner, reliefState, usualMode } from "@/lib/hq/leave-model";
-import { listCycles, listTactics } from "@/lib/hq/plan";
+import { cyclesWithMineRead } from "@/lib/hq/plan";
 import { currentCycle, weekNo } from "@/lib/hq/plan-model";
 import { listClientsFull, listContracts } from "@/lib/hq/sales";
 import { LIVE, contractState } from "@/lib/hq/sales-model";
@@ -31,6 +33,7 @@ export default function TodayPage() {
 
 
 const first = (n: string) => n.split(" ")[0] || n;
+const nothing: Read<null> = { stmts: [], map: () => null };
 const fmtD = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 
 /** HQ's leave banners on Today: your own day, who you're covering for, answers waiting on you, and who's out. */
@@ -83,24 +86,40 @@ async function Today() {
   let props;
   try {
     const user = await requireModule("today");
-    const w = await loadWork(user);
-    const [tasks, standups, contacts, clients, kpis, people] = await Promise.all([
-      listTasks({ assigneeId: user.id, doneSince: w.today }),
-      getStandups(w.today),
-      listContacts(),
+    // today's date depends on the clock, so the page renders per request
+    await connection();
+    const today = lagosToday();
+    const sql = await db();
+    // Everything starts together. The person's own rows (tasks, check-in, CRM follow-ups, plan) go in one round trip;
+    // the team, clients, leave and KPI lists are shared with the rest of the render.
+    const team$ = Promise.all([listLeave(), listTeamPatterns()]);
+    const [w, [tasks, standup, contacts, planRows], clients, kpiRows, people, [leave, team], onboarding, contracts, talent, publicity, desk] = await Promise.all([
+      loadWork(user, today),
+      readAll(sql, [
+        tasksRead({ assigneeId: user.id, doneSince: today }),
+        standupRead(user.id, today),
+        contactsRead(user.id),
+        canUse(user.roles, "plan") ? cyclesWithMineRead(user.id) : nothing,
+      ]),
       listClients(),
-      listKpis(),
+      listKpis().then((all) => kpiStates(all.filter((k) => k.ownerId === user.id), today)),
       listPeople(),
+      team$,
+      isOwner(user.roles) ? listClientsFull() : null,
+      canUse(user.roles, "contracts") ? listContracts() : null,
+      canUse(user.roles, "talent") ? Promise.all([listDeals(), listTalents()]) : null,
+      canUse(user.roles, "marketing") ? Promise.all([listPitches(), listMedia()]) : null,
+      // "Your desk": a card for each of their roles (none for owners, who have the Command centre)
+      team$.then(([l, t]) => loadRoleDesk(user, today, l, t)),
     ]);
     const h = lagosHour();
     const banners: { text: string; href: string; action: string }[] = [];
-    const [leave, team] = await Promise.all([listLeave(), listTeamPatterns()]);
     leaveBanners(banners, user, w.today, leave, team);
-    if (isOwner(user.roles))
-      for (const c of (await listClientsFull()).filter((c) => c.onb?.status === "submitted"))
+    if (onboarding)
+      for (const c of onboarding.filter((c) => c.onb?.status === "submitted"))
         banners.push({ text: `${c.name} is ready for your onboarding sign-off.`, href: `/savvy-hq/clients/${c.id}`, action: "Review" });
-    if (canUse(user.roles, "contracts")) {
-      const due = (await listContracts()).map((c) => ({ c, s: contractState(c, w.today) })).filter(({ s }) => s.k === "decide" || s.k === "lapsed");
+    if (contracts) {
+      const due = contracts.map((c) => ({ c, s: contractState(c, w.today) })).filter(({ s }) => s.k === "decide" || s.k === "lapsed");
       if (due.length)
         banners.push({
           text: `${due.length} contract${due.length === 1 ? " needs" : "s need"} a decision: ${due.slice(0, 3).map(({ c, s }) => `${c.party || clients.find((x) => x.id === c.clientId)?.name || "Unnamed"} (${s.l.toLowerCase()})`).join(", ")}.`,
@@ -111,8 +130,8 @@ async function Today() {
     const cards: { title: string; href: string; items: { title: string; sub: string }[] }[] = [];
     const ownerFirst = (id: number | null) => id === user.id || (id === null && isOwner(user.roles));
     const rel = (d: string) => relDay(d, w.today).toLowerCase();
-    if (canUse(user.roles, "talent")) {
-      const [deals, talents] = await Promise.all([listDeals(), listTalents()]);
+    if (talent) {
+      const [deals, talents] = talent;
       const tname = (id: string | null) => talents.find((t) => t.id === id)?.name ?? "Talent";
       const mine = deals.filter((d) => ownerFirst(d.ownerId));
       const soon = addDays(w.today, 2);
@@ -128,8 +147,8 @@ async function Today() {
       ];
       if (items.length) cards.push({ title: "Talent follow-ups", href: "/savvy-hq/talent", items });
     }
-    if (canUse(user.roles, "marketing")) {
-      const [pitches, media] = await Promise.all([listPitches(), listMedia()]);
+    if (publicity) {
+      const [pitches, media] = publicity;
       const out = (id: string | null) => media.find((m) => m.id === id)?.name ?? "an outlet";
       const items = [
         ...pitches.filter((p) => ownerFirst(p.ownerId) && p.status === "booked" && p.runDate >= w.today && p.runDate <= addDays(w.today, 3)).map((p) => ({ title: `On ${out(p.outletId)}`, sub: `Runs ${rel(p.runDate)}. Brief them and share it when it's live.` })),
@@ -139,10 +158,10 @@ async function Today() {
       if (items.length) cards.push({ title: "Publicity follow-ups", href: "/savvy-hq/marketing/publicity", items });
     }
     let plan = null;
-    const cycle = canUse(user.roles, "plan") ? currentCycle(await listCycles()) : null;
-    if (cycle) {
+    const cycle = planRows ? currentCycle(planRows.cycles) : null;
+    if (planRows && cycle) {
       const week = weekNo(cycle.start, w.today);
-      const mine = await listTactics(cycle.id, user.id);
+      const mine = planRows.mine.filter((t) => t.cycleId === cycle.id);
       plan = {
         cycle: { id: cycle.id, name: cycle.name, start: cycle.start, target: cycle.target, goals: cycle.goals },
         week,
@@ -158,7 +177,7 @@ async function Today() {
       cards,
       greeting: h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening",
       tasks,
-      standup: standups.get(user.id) ?? null,
+      standup,
       calls: contacts
         .filter((c) => c.ownerId === user.id && c.nextDate && c.nextDate <= w.today && !["won", "lost", "nofit"].includes(c.stage))
         .sort((a, b) => a.nextDate.localeCompare(b.nextDate))
@@ -167,9 +186,8 @@ async function Today() {
       clients: clients.filter(
         (c) => c.leadId === user.id && LIVE.includes(c.status) && ((c.nextDate && c.nextDate <= addDays(w.today, 3)) || c.health === "risk"),
       ),
-      kpis: await kpiStates(kpis.filter((k) => k.ownerId === user.id), w.today),
-      // "Your desk": a card for each of their roles (none for owners, who have the Command centre)
-      desk: await loadRoleDesk(user, w.today, leave, team),
+      kpis: kpiRows,
+      desk,
       // who's in over the next week, for everyone with Team: only who's off and when, no notes or reasons
       availability: canUse(user.roles, "team")
         ? {

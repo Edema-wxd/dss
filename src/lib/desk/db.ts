@@ -1,5 +1,6 @@
 import "server-only";
-import { connect, inWorkers } from "../driver";
+import { cache } from "react";
+import { type Read, type Row, coalescing, connect, inWorkers, readOne } from "../driver";
 import { ensureCurrentSchema } from "../schema";
 import {
   type Application,
@@ -18,6 +19,7 @@ import {
   nowStamp,
 } from "./model";
 import { derivedSettings } from "./logic";
+import type { SyncStatus } from "./sheets";
 
 // The Visibility Session backend lives in Neon Postgres. DATABASE_URL is set in .env.local
 // (never committed) and in the host's environment settings.
@@ -55,9 +57,12 @@ async function bringUpToDate() {
  * one request can't be awaited by another there, and a request cut short would leave every later
  * one waiting on a promise that never settles. Elsewhere concurrent first requests share one check.
  */
+// On Workers, every db() call in one request shares one check (React's per-request cache).
+const checkThisRequest = cache(bringUpToDate);
+
 export function ensureSchema(): Promise<void> {
   if (current) return Promise.resolve();
-  if (inWorkers) return bringUpToDate();
+  if (inWorkers) return checkThisRequest();
   ready ??= bringUpToDate().catch((e) => {
     ready = null;
     throw e;
@@ -65,9 +70,14 @@ export function ensureSchema(): Promise<void> {
   return ready;
 }
 
+// One connection per request while a page renders, which lets the reads its parts start together
+// go to the database as one call (see coalescing in driver.ts). Outside a render (server actions,
+// jobs, scripts) cache() keeps nothing and every call gets its own.
+const requestSql = cache(() => coalescing(sql()));
+
 export async function db() {
   await ensureSchema();
-  return sql();
+  return requestSql();
 }
 
 /* ── Reading ─────────────────────────────────────────────────────────── */
@@ -80,40 +90,83 @@ const dateCol = (c: string) => `coalesce(to_char(${c}, 'YYYY-MM-DD'), '')`;
 // millisecond stamp of the last edit, so two people saving the same application can't overwrite each other
 const VERSION = `(extract(epoch from updated) * 1000)::bigint::text`;
 
-const APP_SELECT = `select id, ${stampCol("submitted")} as submitted, name, role, company, site, email, whatsapp,
+/** An application's columns as the desk reads them (unqualified, so they also read a CTE's rows). */
+export const APP_COLS = `id, ${stampCol("submitted")} as submitted, name, role, company, site, email, whatsapp,
   moment, timing as "when", budget, decider, worth, route, source, coalesce(lookup_score::text, '') as score, consent,
   status, owner, ${dateCol("session_date")} as "sessionDate", session_time as "sessionTime",
   ${stampCol("first_reply")} as "firstReply", review_link as "reviewLink", outcome,
   coalesce(deal_value::text, '') as "dealValue", ${dateCol("follow_up")} as "followUp", notes,
-  ${stampCol("updated")} as updated, ${VERSION} as version from vs_applications`;
+  ${stampCol("updated")} as updated, ${VERSION} as version`;
+const APP_SELECT = `select ${APP_COLS} from vs_applications`;
 
 export async function getApplication(id: string) {
   const rows = (await (await db()).query(`${APP_SELECT} where id = $1`, [id])) as Application[];
   return rows[0] ?? null;
 }
 
-export async function loadDesk(): Promise<DeskData> {
-  const q = await db();
-  const [apps, leads, mails, settingRows] = await Promise.all([
-    q.query(`${APP_SELECT} order by submitted desc`) as Promise<unknown> as Promise<Application[]>,
-    q.query(
+/** The stored settings the desk knows about, from vs_settings rows. */
+function storedSettings(rows: Row[]) {
+  const stored: Settings = {};
+  for (const r of rows as { key: string; value: string }[]) if ((SETTING_KEYS as readonly string[]).includes(r.key)) stored[r.key as keyof Settings] = r.value;
+  return stored;
+}
+
+// where loadDesk's copy to the Google Sheet records how it went (sheets.ts's SYNC_KEY)
+const SHEET_SYNC_KEY = "sheet_last_sync";
+
+/** Everything the desk shows, plus how the last copy to the Google Sheet went (sheets.ts's lastSync()). One round trip. */
+export const deskRead: Read<{ data: DeskData; synced: SyncStatus }> = {
+  stmts: [
+    [`${APP_SELECT} order by submitted desc`],
+    [
       `select id, ${stampCol("at")} as at, name, email, moment, source, email1_sent as email1, email2_sent as email2, applied, notes
        from vs_checklist_leads order by at desc`,
-    ) as Promise<unknown> as Promise<Lead[]>,
-    q.query(
+    ],
+    [
       `select id, ${stampCol("at")} as at, kind, to_email as "to", subject, status, detail, lead_id as "leadId"
        from vs_sent_mail order by at desc limit 500`,
-    ) as Promise<unknown> as Promise<SentMail[]>,
-    q.query(`select key, value from vs_settings`) as Promise<unknown> as Promise<{ key: string; value: string }[]>,
-  ]);
-  const stored: Settings = {};
-  for (const r of settingRows) if ((SETTING_KEYS as readonly string[]).includes(r.key)) stored[r.key as keyof Settings] = r.value;
-  return { apps, leads, mails, settings: derivedSettings(apps, stored), loadedAt: Date.now() };
+    ],
+    [`select key, value from vs_settings`],
+  ],
+  map: ([appRows, leadRows, mailRows, settingRows]) => {
+    const apps = appRows as Application[];
+    const sync = settingRows.find((r) => r.key === SHEET_SYNC_KEY);
+    let synced: SyncStatus = null;
+    try {
+      synced = sync ? JSON.parse(sync.value) : null;
+    } catch {
+      synced = null;
+    }
+    return {
+      data: { apps, leads: leadRows as Lead[], mails: mailRows as SentMail[], settings: derivedSettings(apps, storedSettings(settingRows)), loadedAt: Date.now() },
+      synced,
+    };
+  },
+};
+
+export async function loadDesk(): Promise<DeskData> {
+  return (await readOne(await db(), deskRead)).data;
+}
+
+/**
+ * The settings with the ones worked out from the applications filled in, as loadDesk gives them,
+ * reading only the two columns of the applications that those need. One round trip.
+ */
+export const settingsRead: Read<Settings> = {
+  stmts: [
+    [`select status, ${dateCol("session_date")} as "sessionDate" from vs_applications where session_date is not null`],
+    [`select key, value from vs_settings`],
+  ],
+  map: ([apps, settingRows]) => derivedSettings(apps as Application[], storedSettings(settingRows)),
+};
+
+export async function loadSettings() {
+  return readOne(await db(), settingsRead);
 }
 
 /** The settings the public website may see. */
 export async function publicSettings() {
-  const { settings: s } = await loadDesk();
+  const s = await loadSettings();
   return {
     sessions_per_month: Number(s.sessions_per_month) || 0,
     sessions_remaining: Number(s.sessions_remaining) || 0,
@@ -147,7 +200,12 @@ export type NewApplication = Omit<Application, "submitted" | "updated" | "versio
   Partial<ApplicationEdit> & { score?: number | null };
 
 export async function insertApplication(a: NewApplication) {
-  await (await db()).query(
+  await (await db()).query(...insertApplicationStmt(a));
+}
+
+/** insertApplication's statement, for `batch()`. */
+export function insertApplicationStmt(a: NewApplication): [string, unknown[]] {
+  return [
     `insert into vs_applications (id, name, role, company, site, email, whatsapp, moment, timing, budget, decider, worth,
       route, source, lookup_score, consent, status, owner, notes)
      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
@@ -155,25 +213,34 @@ export async function insertApplication(a: NewApplication) {
       a.id, a.name, a.role, a.company, a.site, a.email, a.whatsapp, a.moment, a.when, a.budget, a.decider, a.worth,
       a.route, a.source, a.score ?? null, a.consent, a.status ?? "New", a.owner ?? "", a.notes ?? "",
     ],
-  );
+  ];
 }
 
+/**
+ * Saves the team's edits unless someone else saved since `expectedVersion`. Returns the application
+ * as it was and as it is now, or null when it wasn't saved. One statement.
+ */
 export async function updateApplication(id: string, f: ApplicationEdit, expectedVersion: string) {
   const status = (STATUSES as readonly string[]).includes(f.status) ? f.status : "New";
   const rows = await (await db()).query(
-    `update vs_applications set status=$2, owner=$3, session_date=$4::date, session_time=$5, first_reply=$6::timestamptz,
-       review_link=$7, outcome=$8, deal_value=$9::bigint, follow_up=$10::date, notes=$11, updated=now()
-     where id=$1 and ${VERSION} = $12 returning id`,
+    `with old as (${APP_SELECT} where id = $1), u as (
+       update vs_applications set status=$2, owner=$3, session_date=$4::date, session_time=$5, first_reply=$6::timestamptz,
+         review_link=$7, outcome=$8, deal_value=$9::bigint, follow_up=$10::date, notes=$11, updated=now()
+       where id=$1 and ${VERSION} = $12 returning *
+     )
+     select (select row_to_json(old) from old) as before, row_to_json(n) as after from (select ${APP_COLS} from u) n`,
     [
       id, status, f.owner, blankToNull(f.sessionDate), f.sessionTime, stampToTs(f.firstReply), f.reviewLink.trim(),
       f.outcome.trim(), amount(f.dealValue) || null, blankToNull(f.followUp), f.notes, expectedVersion,
     ],
   );
-  return rows.length > 0;
+  return rows[0] ? (rows[0] as { before: Application | null; after: Application }) : null;
 }
 
+/** Deletes an application and returns it as it was, or null if it wasn't there. */
 export async function deleteApplication(id: string) {
-  await (await db()).query(`delete from vs_applications where id = $1`, [id]);
+  const rows = (await (await db()).query(`with d as (delete from vs_applications where id = $1 returning *) select ${APP_COLS} from d`, [id])) as Application[];
+  return rows[0] ?? null;
 }
 
 /** Saves a checklist sign-up and returns its id. */
@@ -192,16 +259,23 @@ export async function getLeadName(id: number) {
 
 const FLAG_COLS: Record<LeadFlag, string> = { email1: "email1_sent", email2: "email2_sent", applied: "applied" };
 
+/** Sets one of a lead's ticks. Returns the lead's name ("" when there's no such lead). */
 export async function setLeadFlag(id: number, flag: LeadFlag, value: boolean) {
-  await (await db()).query(`update vs_checklist_leads set ${FLAG_COLS[flag]} = $2 where id = $1`, [id, value]);
+  const rows = (await (await db()).query(`update vs_checklist_leads set ${FLAG_COLS[flag]} = $2 where id = $1 returning name`, [id, value])) as { name: string }[];
+  return rows[0]?.name ?? "";
 }
 
 export async function markLeadApplied(email: string) {
-  await (await db()).query(`update vs_checklist_leads set applied = true where lower(email) = lower($1)`, [email]);
+  await (await db()).query(...markLeadAppliedStmt(email));
 }
 
+/** markLeadApplied's statement, for `batch()`. */
+export const markLeadAppliedStmt = (email: string): [string, unknown[]] => [`update vs_checklist_leads set applied = true where lower(email) = lower($1)`, [email]];
+
+/** Deletes a lead. Returns its name ("" when there was no such lead). */
 export async function deleteLead(id: number) {
-  await (await db()).query(`delete from vs_checklist_leads where id = $1`, [id]);
+  const rows = (await (await db()).query(`delete from vs_checklist_leads where id = $1 returning name`, [id])) as { name: string }[];
+  return rows[0]?.name ?? "";
 }
 
 export async function saveSettings(values: Partial<Record<EditableSetting, string>>, by: string) {

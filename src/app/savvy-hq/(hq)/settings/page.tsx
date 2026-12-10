@@ -2,15 +2,19 @@ import { Suspense } from "react";
 import { DeskSetupNotice } from "@/components/desk/setup-notice";
 import { SettingsView } from "@/components/hq/settings";
 import { PageHeader } from "@/components/hq/shell";
-import { lastSheetSync, recordsSheetOn, recordsSheetUrl } from "@/lib/hq/records-sheet";
-import { NotConfiguredError } from "@/lib/desk/db";
+import { type SyncStatus, recordsSheetOn, recordsSheetUrl } from "@/lib/hq/records-sheet";
+import { NotConfiguredError, db } from "@/lib/desk/db";
 import { requireModule } from "@/lib/desk/auth";
+import { read, readAll } from "@/lib/driver";
 import { canEditGoals, canUse, isOwner } from "@/lib/hq/access";
-import { WORKDAY_DEFAULTS, getGeneral, listPeople } from "@/lib/hq/data";
-import { getFinSettings } from "@/lib/hq/finance";
+import { WORKDAY_DEFAULTS, generalRead, personRead } from "@/lib/hq/data";
+import { finSettingsRead } from "@/lib/hq/finance";
 
 // "Sync now" for the Records sheet runs as a server action from this page
 export const maxDuration = 60;
+
+/** The last Records sheet sync, as records-sheet.ts lastSheetSync() reads it. */
+const sheetSyncRead = read(`select value from hq_settings where key = 'sheet_sync'`, [], (rows) => (rows[0]?.value as SyncStatus | undefined) ?? null);
 
 export default function SettingsPage() {
   return (
@@ -30,8 +34,10 @@ async function Settings() {
     const invoices = canUse(user.roles, "invoices");
     const finance = canUse(user.roles, "finance");
     const owner = isOwner(user.roles);
-    const [people, general, fin, sheetSync] = await Promise.all([listPeople(), getGeneral(), invoices || finance ? getFinSettings() : null, owner ? lastSheetSync() : null]);
-    const me = people.find((p) => p.id === user.id)!;
+    // the person, both settings rows and the last sheet sync, in one round trip
+    const [person, general, finRow, sheetSync] = await readAll(await db(), [personRead(user.id), generalRead, finSettingsRead, sheetSyncRead]);
+    const me = person!;
+    const fin = invoices || finance ? finRow : null;
     const last = general.lastBackup ? Date.parse(general.lastBackup) : NaN;
     props = {
       me,

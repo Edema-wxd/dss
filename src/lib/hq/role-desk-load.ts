@@ -36,7 +36,8 @@ export async function loadRoleDesk(user: DeskUser, today: string, leave: readonl
 
   const [people, tasks, contacts, clients, posts, accounts, stats, deals, talents, contracts, payouts] = await Promise.all([
     data.listPeople(),
-    needTasks ? data.listTasks() : none<data.Task>(),
+    // open tasks only: the desks never show finished ones
+    needTasks ? data.listTasks({ open: true }) : none<data.Task>(),
     needContacts ? listContactsFull() : none<Awaited<ReturnType<typeof listContactsFull>>[number]>(),
     needClients || ops ? listClientsFull() : none<Awaited<ReturnType<typeof listClientsFull>>[number]>(),
     content ? listPosts() : none<Awaited<ReturnType<typeof listPosts>>[number]>(),

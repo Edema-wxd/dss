@@ -51,4 +51,40 @@ describe.skipIf(!usable)("reports in Postgres", () => {
     await reports.saveReport("clients", "2026-10", data, ada);
     expect((await reports.listReports(["clients"]))[0]).toMatchObject({ auto: false, byName: "Ada Owner" });
   });
+
+  it("goes by the archive the caller already read, and files what's missing in one go", async () => {
+    const listed = await reports.listReports(["clients", "finance", "overview", "sales", "team", "talent", "marketing"]);
+    expect(await reports.fileLastMonth(["clients", "finance"], true, "2026-11-20", listed)).toEqual([]);
+    const lessClients = listed.filter((r) => !(r.type === "clients" && r.month === "2026-10"));
+    expect(await reports.fileLastMonth(["clients", "finance"], true, "2026-11-20", lessClients)).toEqual(["clients"]);
+    expect((await reports.listReports(["clients"])).find((r) => r.month === "2026-10")).toMatchObject({ auto: true, byName: "" });
+  });
+
+  it("reads the same report data with or without Finance, less the money", async () => {
+    const withMoney = await reports.loadReportData(true, "2026-11-20");
+    const without = await reports.loadReportData(false, "2026-11-20");
+    expect(withMoney.f).not.toBeNull();
+    expect(withMoney.others).toHaveLength(2);
+    expect(without).toMatchObject({ f: null, others: [] });
+    const strip = ({ f, others, mkt, ...rest }: typeof withMoney) => (void [f, others, mkt], rest);
+    expect(strip(without)).toEqual(strip(withMoney));
+    expect(without.clients).toEqual([{ id: expect.any(String), name: "Acme", service: "Brand Strategy", status: "active", health: expect.any(String), endDate: "", fee: 400000, currency: "NGN", billing: "monthly" }]);
+    expect(without.people).toEqual([{ id: ada, name: "Ada Owner" }]);
+  });
+  it("reads its lists as the shared loaders map them", async () => {
+    const sales = await import("./sales");
+    await sales.createContact({ name: "Cara Lead", company: "Cornerco", stage: "won", value: 120000, nextDate: "2026-11-30", ownerId: ada, source: "instagram" }, ada);
+    await sales.createContact({ name: "Dot Talent", kind: "talent" }, ada);
+    const { createTalent } = await import("./talent");
+    await createTalent({ name: "Tess Test" }, ada);
+    const d = await reports.loadReportData(false, "2026-11-20");
+    const [contacts, clients, talents, { listPeople }] = await Promise.all([sales.listContactsFull(), sales.listClientsFull(), (await import("./talent")).listTalents(), import("./data")]);
+    expect(d.contacts).toEqual(
+      contacts.map((c) => ({ id: c.id, kind: c.kind, name: c.name, company: c.company, stage: c.stage, createdAt: c.createdAt, wonAt: c.wonAt, source: c.source, value: c.value, currency: c.currency, nextDate: c.nextDate, ownerId: c.ownerId })),
+    );
+    expect(d.contacts).toHaveLength(2);
+    expect(d.clients).toEqual(clients.map((c) => ({ id: c.id, name: c.name, service: c.service, status: c.status, health: c.health, endDate: c.endDate, fee: c.fee, currency: c.currency, billing: c.billing })));
+    expect(d.talents).toEqual(talents.map((t) => ({ id: t.id, name: t.name })));
+    expect(d.people).toEqual((await listPeople()).filter((p) => p.active).map((p) => ({ id: p.id, name: p.name })));
+  });
 });

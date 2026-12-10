@@ -127,8 +127,22 @@ function SignOut({ className }: { className?: string }) {
   );
 }
 
-export function ShellNav({ items, me }: { items: NavItem[]; me: Me }) {
+export function ShellNav({ items: fromServer, me }: { items: NavItem[]; me: Me }) {
   const path = usePathname();
+  // Messages reports its unread count as it polls ("hq:chat-unread"), so the badge follows it
+  // without re-rendering the page; a fresh render from the server takes over again.
+  const [chatUnread, setChatUnread] = useState<number | null>(null);
+  const [rendered, setRendered] = useState(fromServer);
+  if (rendered !== fromServer) {
+    setRendered(fromServer);
+    setChatUnread(null);
+  }
+  useEffect(() => {
+    const onUnread = (e: Event) => setChatUnread(Number((e as CustomEvent<number>).detail) || 0);
+    window.addEventListener("hq:chat-unread", onUnread);
+    return () => window.removeEventListener("hq:chat-unread", onUnread);
+  }, []);
+  const items = chatUnread === null ? fromServer : fromServer.map((i) => (i.key === "chat" ? { ...i, badge: chatUnread } : i));
   const [menuOpen, setMenuOpen] = useState(false);
   const sideNav = useRef<HTMLElement>(null);
   // keep the current page's link in sight when the list is taller than the screen

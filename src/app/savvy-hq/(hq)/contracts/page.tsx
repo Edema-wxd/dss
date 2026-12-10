@@ -24,10 +24,11 @@ async function Contracts() {
   let props;
   try {
     const user = await requireModule("contracts");
+    const full = listClientsFull();
     const [w, contracts, clients, talents] = await Promise.all([
-      loadWork(user),
+      loadWork(user, undefined, full),
       listContracts(),
-      listClientsFull(),
+      full,
       (await db()).query(`select id, name from hq_talents order by name`) as Promise<{ id: string; name: string }[]>,
     ]);
     const money = seesMoney(user.roles);

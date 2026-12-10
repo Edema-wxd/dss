@@ -1,7 +1,9 @@
 import "server-only";
+import { cache } from "react";
 import { db } from "../desk/db";
+import { type Read, read, readOne } from "../driver";
 import { newId } from "./data";
-import { type FieldMap, patchRow } from "./sales";
+import { type Also, type FieldMap, insertPatched, patchRow, patchStmt } from "./sales";
 import type { Audience, DealUpdate, Deliverable, Goal, Rate, Social } from "./talent-model";
 
 // Talent profiles, the brand tracker (deals), and Publicity (media and pitches).
@@ -50,13 +52,23 @@ const TALENT_COLS = `id, name, category, status, package, commission, pay_flow a
 
 const toTalent = (r: Record<string, unknown>) => ({ ...r, commission: num(r.commission), status: r.status || "signed" }) as Talent;
 
-export async function listTalents(): Promise<Talent[]> {
+/** Cached for the request: the frame, the page and its parts share one read. */
+export const listTalents = cache(readListTalents);
+
+async function readListTalents(): Promise<Talent[]> {
   return (await (await db()).query(`select ${TALENT_COLS} from hq_talents order by name`)).map(toTalent);
 }
 
+/** Each talent's id, name and status, for lists that need no more. */
+export async function listTalentNames(): Promise<Pick<Talent, "id" | "name" | "status">[]> {
+  return (await (await db()).query(`select id, name, status from hq_talents order by name`)).map((r) => ({ id: r.id, name: r.name, status: r.status || "signed" }));
+}
+
+export const talentRead = (id: string): Read<Talent | null> =>
+  read(`select ${TALENT_COLS} from hq_talents where id = $1`, [id], (rows) => (rows[0] ? toTalent(rows[0]) : null));
+
 export async function getTalent(id: string) {
-  const rows = await (await db()).query(`select ${TALENT_COLS} from hq_talents where id = $1`, [id]);
-  return rows[0] ? toTalent(rows[0]) : null;
+  return readOne(await db(), talentRead(id));
 }
 
 const TALENT_FIELDS: FieldMap = {
@@ -90,10 +102,10 @@ const TALENT_FIELDS: FieldMap = {
   rateAt: ["rate_at", "timestamptz"],
 };
 
-export async function createTalent(t: Partial<Talent> & { name: string }, by: number) {
+/** Adds a talent, and runs `also` with it, in one round trip. */
+export async function createTalent(t: Partial<Talent> & { name: string }, by: number, also?: Also) {
   const id = newId();
-  await (await db()).query(`insert into hq_talents (id, name, created_by) values ($1, $2, $3)`, [id, t.name, by]);
-  await patchRow("hq_talents", id, t, TALENT_FIELDS);
+  await insertPatched([`insert into hq_talents (id, name, created_by) values ($1, $2, $3)`, [id, t.name, by]], "hq_talents", id, t, TALENT_FIELDS, also);
   return id;
 }
 
@@ -140,13 +152,17 @@ const DEAL_COLS = `id, talent_id as "talentId", brand, title, stage, health, con
 const toDeal = (r: Record<string, unknown>) =>
   ({ ...r, proposed: num(r.proposed), fee: num(r.fee), received: num(r.received), commissionPct: num(r.commissionPct), stage: r.stage || "prospect", health: r.health || "good" }) as Deal;
 
-export async function listDeals(): Promise<Deal[]> {
+/** Cached for the request: the frame, the page and its parts share one read. */
+export const listDeals = cache(readListDeals);
+
+async function readListDeals(): Promise<Deal[]> {
   return (await (await db()).query(`select ${DEAL_COLS} from hq_deals order by next_date nulls last, brand`)).map(toDeal);
 }
 
+export const dealRead = (id: string): Read<Deal | null> => read(`select ${DEAL_COLS} from hq_deals where id = $1`, [id], (rows) => (rows[0] ? toDeal(rows[0]) : null));
+
 export async function getDeal(id: string) {
-  const rows = await (await db()).query(`select ${DEAL_COLS} from hq_deals where id = $1`, [id]);
-  return rows[0] ? toDeal(rows[0]) : null;
+  return readOne(await db(), dealRead(id));
 }
 
 const DEAL_FIELDS: FieldMap = {
@@ -175,14 +191,17 @@ const DEAL_FIELDS: FieldMap = {
   notes: ["notes", "text"],
 };
 
-export async function createDeal(d: Partial<Deal>, by: number) {
+/** Adds a deal, and runs `also` with it, in one round trip. */
+export async function createDeal(d: Partial<Deal>, by: number, also?: Also) {
   const id = newId();
-  await (await db()).query(`insert into hq_deals (id, created_by) values ($1, $2)`, [id, by]);
-  await patchRow("hq_deals", id, d, DEAL_FIELDS);
+  await insertPatched([`insert into hq_deals (id, created_by) values ($1, $2)`, [id, by]], "hq_deals", id, d, DEAL_FIELDS, also);
   return id;
 }
 
 export const updateDeal = (id: string, patch: Partial<Deal>) => patchRow("hq_deals", id, patch, DEAL_FIELDS);
+
+/** updateDeal's statement, for `batch()` (null when the patch changes nothing). */
+export const updateDealStmt = (id: string, patch: Partial<Deal>) => patchStmt("hq_deals", id, patch, DEAL_FIELDS);
 
 export async function deleteDeal(id: string) {
   await (await db()).query(`delete from hq_deals where id = $1`, [id]);
@@ -242,12 +261,18 @@ export async function listMedia(): Promise<Media[]> {
   return (await (await db()).query(`select ${MEDIA_COLS} from hq_media order by next_date nulls last, name`)) as Media[];
 }
 
+export const mediaRead = (id: string): Read<Media | null> => read(`select ${MEDIA_COLS} from hq_media where id = $1`, [id], (rows) => (rows[0] as Media | undefined) ?? null);
+
+/** Adds a media contact (no id) in one round trip, or changes one. */
 export async function saveMedia(id: string | null, m: Partial<Media>, by: number) {
   const mid = id ?? newId();
-  if (!id) await (await db()).query(`insert into hq_media (id, name, created_by) values ($1, $2, $3)`, [mid, m.name ?? "", by]);
-  await patchRow("hq_media", mid, m, MEDIA_FIELDS);
+  if (!id) await insertPatched([`insert into hq_media (id, name, created_by) values ($1, $2, $3)`, [mid, m.name ?? "", by]], "hq_media", mid, m, MEDIA_FIELDS);
+  else await patchRow("hq_media", mid, m, MEDIA_FIELDS);
   return mid;
 }
+
+/** saveMedia's change to an existing contact, for `batch()` (null when the patch changes nothing). */
+export const updateMediaStmt = (id: string, m: Partial<Media>) => patchStmt("hq_media", id, m, MEDIA_FIELDS);
 
 export async function deleteMedia(id: string) {
   await (await db()).query(`delete from hq_media where id = $1`, [id]);
@@ -288,15 +313,20 @@ export async function listPitches(): Promise<Pitch[]> {
   return (await (await db()).query(`select ${PITCH_COLS} from hq_pitches order by coalesce(run_date, pitched_on, created_at::date) desc`)) as Pitch[];
 }
 
+export const pitchRead = (id: string): Read<Pitch | null> => read(`select ${PITCH_COLS} from hq_pitches where id = $1`, [id], (rows) => (rows[0] as Pitch | undefined) ?? null);
+
 export async function getPitch(id: string) {
-  const rows = (await (await db()).query(`select ${PITCH_COLS} from hq_pitches where id = $1`, [id])) as Pitch[];
-  return rows[0] ?? null;
+  return readOne(await db(), pitchRead(id));
 }
 
-export async function savePitch(id: string | null, p: Partial<Pitch>, by: number) {
+/** Adds a pitch (no id) or changes one, and runs `also` with it, in one round trip. */
+export async function savePitch(id: string | null, p: Partial<Pitch>, by: number, also?: Also) {
   const pid = id ?? newId();
-  if (!id) await (await db()).query(`insert into hq_pitches (id, created_by) values ($1, $2)`, [pid, by]);
-  await patchRow("hq_pitches", pid, p, PITCH_FIELDS);
+  if (!id) await insertPatched([`insert into hq_pitches (id, created_by) values ($1, $2)`, [pid, by]], "hq_pitches", pid, p, PITCH_FIELDS, also);
+  else {
+    const set = patchStmt("hq_pitches", pid, p, PITCH_FIELDS);
+    await (await db()).batch([...(set ? [set] : []), ...(also?.(pid) ?? [])]);
+  }
   return pid;
 }
 

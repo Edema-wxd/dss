@@ -29,9 +29,13 @@ async function Reports() {
     const types = REP_TYPES.map(([k]) => k).filter((t) => repCan(user.roles, t));
     // HQ filed last month's reports the first time an Owner, Admin or Finance opened it in a new
     // month. The 1st-of-month job does that now; this catches a month the job missed.
+    // The archive is read first and tells it what's filed; it's read again only if something was.
     const own = user.roles;
-    await fileLastMonth(own.includes("Owner") || own.includes("Admin") ? types : types.filter((t) => t === "finance"), canUse(own, "finance"));
-    props = { reports: await listReports(types), types, today: lagosToday() };
+    const today = lagosToday();
+    let reports = await listReports(types);
+    const filed = await fileLastMonth(own.includes("Owner") || own.includes("Admin") ? types : types.filter((t) => t === "finance"), canUse(own, "finance"), today, reports);
+    if (filed.length) reports = await listReports(types);
+    props = { reports, types, today };
   } catch (e) {
     if (e instanceof NotConfiguredError) return <DeskSetupNotice />;
     throw e;

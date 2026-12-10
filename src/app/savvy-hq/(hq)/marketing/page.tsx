@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import { DeskSetupNotice } from "@/components/desk/setup-notice";
 import { MarketingOverview } from "@/components/hq/marketing";
 import { listAccounts, listAds, listDailyStats, listMonthStats, listPosts } from "@/lib/hq/marketing";
-import { listContactsFull } from "@/lib/hq/sales";
+import { listContactLeads } from "@/lib/hq/sales";
 import { seesMoney } from "@/lib/hq/access";
 import { adNoMoney } from "@/lib/hq/money-filter";
 import { lagosToday } from "@/lib/hq/work";
@@ -25,7 +25,7 @@ async function Tab() {
   let props;
   try {
     user = await requireMarketingDashboard();
-    const [accounts, stats, daily, posts, ads, contacts] = await Promise.all([listAccounts(), listMonthStats(), listDailyStats(), listPosts(), listAds(), listContactsFull()]);
+    const [accounts, stats, daily, posts, ads, contacts] = await Promise.all([listAccounts(), listMonthStats(), listDailyStats(), listPosts(), listAds(), listContactLeads()]);
     props = {
       accounts,
       stats,

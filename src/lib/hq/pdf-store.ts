@@ -13,13 +13,16 @@ const TABLE = { invoice: "hq_fin_invoices", report: "hq_reports" } as const;
 export async function storePdf(kind: keyof typeof TABLE, id: string, file: File) {
   if (!uploadsOn()) return null;
   const { key, url } = await uploadFile(file, file.name.slice(0, 200), "application/pdf");
-  const sql = await db();
-  const old = await sql.query(`select pdf_key from ${TABLE[kind]} where id = $1`, [id]);
+  // one statement: the new link in, and the key it replaced back (the subquery sees the row as it was)
+  const t = TABLE[kind];
+  const old = await (await db()).query(
+    `update ${t} set pdf_key = $2, pdf_url = $3 where id = $1 returning (select o.pdf_key from ${t} o where o.id = $1) as pdf_key`,
+    [id, key, url],
+  );
   if (!old.length) {
     await deleteFiles([key]);
     return null;
   }
-  await sql.query(`update ${TABLE[kind]} set pdf_key = $2, pdf_url = $3 where id = $1`, [id, key, url]);
   if (old[0].pdf_key && old[0].pdf_key !== key) await deleteFiles([old[0].pdf_key]);
   return url;
 }

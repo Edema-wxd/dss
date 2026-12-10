@@ -4,7 +4,7 @@ import { AdsView } from "@/components/hq/marketing";
 import { canUse, seesMoney } from "@/lib/hq/access";
 import { listAds } from "@/lib/hq/marketing";
 import { adNoMoney, roasByCur } from "@/lib/hq/money-filter";
-import { listClientsFull } from "@/lib/hq/sales";
+import { listClients } from "@/lib/hq/data";
 import { NotConfiguredError } from "@/lib/desk/db";
 import { requireMarketingDashboard } from "@/lib/hq/marketing-guard";
 import { MarketingTabs } from "../tabs";
@@ -24,7 +24,7 @@ async function Tab() {
   let props;
   try {
     user = await requireMarketingDashboard();
-    const [ads, clients] = await Promise.all([listAds(), listClientsFull()]);
+    const [ads, clients] = await Promise.all([listAds(), listClients()]);
     const money = seesMoney(user.roles);
     props = {
       // budget, spend and revenue stay on the server for roles that don't see money; ratios go instead

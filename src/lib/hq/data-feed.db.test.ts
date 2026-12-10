@@ -57,4 +57,24 @@ describe.skipIf(!usable)("the data feed sync", () => {
     expect((await sql.query(`select title, pillar, reach::int from hq_mkt_posts`))[0]).toEqual({ title: "Edited by the team", pillar: "Education", reach: 800 });
     expect((await sql.query(`select count(*)::int as n from hq_mkt_accounts`))[0].n).toBe(1);
   });
+
+  it("folds rows for the same day, month or post the way one upsert after another would", async () => {
+    const day = new Date(Date.now() - 3 * 864e5).toISOString().slice(0, 10);
+    SHEET.accounts_daily.push(["tiktok", "@test", day, "10", "", "", "", ""], ["tiktok", "@test", day, "12", "", "", "", ""], ["tiktok", "@test", "2001-01-01", "9", "", "", "", ""]);
+    SHEET.accounts_monthly.push(
+      ["instagram", "@test", "2026-12", "5", "", "", "", "", "", "", "7", ""],
+      ["instagram", "@test", "2026-12", "6", "", "", "", "", "", "", "", ""],
+    );
+    SHEET.posts.push(
+      ["instagram", "p2", "First caption", "Reel", "2026-12-01T10:00:00Z", "https://example.test/a", "5", "", "", ""],
+      ["instagram", "p2", "Second caption", "Carousel", "2026-12-02T10:00:00Z", "https://example.test/b", "9", "", "", ""],
+    );
+    const r = await feed.runDataFeed("sheet-id");
+    expect(r.written).toMatchObject({ accounts: 1, daily: 2, stats: 3, posts: 3 });
+    expect(await sql.query(`select account_id, date::text, followers::int from hq_mkt_daily`)).toEqual([{ account_id: "tiktok-main", date: day, followers: 12 }]);
+    expect(await sql.query(`select followers::int, leads::int from hq_mkt_stats where month = '2026-12'`)).toEqual([{ followers: 6, leads: 7 }]);
+    expect(await sql.query(`select title, format, link, reach::int from hq_mkt_posts where id = 'ext_instagram_p2'`)).toEqual([
+      { title: "First caption", format: "Reel", link: "https://example.test/b", reach: 9 },
+    ]);
+  });
 });

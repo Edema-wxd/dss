@@ -1,7 +1,6 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowUp, CornerUpLeft, FileText, ListTodo, MoreHorizontal, Paperclip, Pencil, Pin, Plus, Search, Settings2, SmilePlus, Trash2, X } from "lucide-react";
 import {
   type ChannelLoad,
@@ -112,7 +111,6 @@ type Pending = { name: string; type: string; size: number; state: "up" | "ok" | 
 export function ChatView({ me, today, members, look: look0, filesOn, pushKey, initial, channels: channels0 }: Props) {
   const act = useAct();
   const toast = useToast();
-  const router = useRouter();
   const [channels, setChannels] = useState(channels0);
   const [conv, setConv] = useState<string | null>(initial?.channel ?? null);
   const [msgs, setMsgs] = useState<Message[]>(initial?.messages ?? []);
@@ -137,6 +135,11 @@ export function ChatView({ me, today, members, look: look0, filesOn, pushKey, in
   const nameOf = (id: number | null) => members.find((m) => m.id === id)?.name ?? (id === me.id ? me.name : "Someone");
   const since = useMemo(() => msgs.reduce((a, m) => (m.updatedAt > a ? m.updatedAt : a), ""), [msgs]);
   const unread = channels.filter((c) => !c.archived && !c.muted && c.unread).length;
+
+  // every poll already knows the unread count: say so, and the nav's badge follows it (shell.tsx)
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent("hq:chat-unread", { detail: unread }));
+  }, [unread]);
 
   const merge = useCallback((changed: Message[]) => {
     if (!changed.length) return;
@@ -174,12 +177,11 @@ export function ChatView({ me, today, members, look: look0, filesOn, pushKey, in
     if (!conv || !lastAt || !ch || (ch.readAt && ch.readAt >= lastAt)) return;
     const t = setTimeout(() => {
       if (document.hidden) return;
-      const wasUnread = ch.unread && !ch.muted;
-      markRead(conv, lastAt).then(() => wasUnread && router.refresh()); // the nav's unread badge
+      markRead(conv, lastAt); // the nav's badge follows the "hq:chat-unread" event, no page refresh needed
       setChannels((cs) => cs.map((c) => (c.id === conv ? { ...c, readAt: lastAt, unread: false, mentioned: false } : c)));
     }, 700);
     return () => clearTimeout(t);
-  }, [conv, lastAt, ch, router]);
+  }, [conv, lastAt, ch]);
 
   // stay at the bottom when new messages arrive, unless you've scrolled up to read
   useEffect(() => {
