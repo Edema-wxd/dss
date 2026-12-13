@@ -18,7 +18,4 @@ export async function putFile(body: Uint8Array, name: string, type: string) {
   return (await uploadFile(body, name, type)).key;
 }
 
-/** Keys from the S3 store this replaced looked like "chat/2026-11/<random>.ext"; none were kept. */
-export const isOldKey = (key: string) => key.startsWith("chat/");
-
 export const fileUrl = (key: string) => fileUrlFor(key);

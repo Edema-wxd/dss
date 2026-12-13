@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { canPost, chatAdmin, colorOf, emojiOnly, lastLine, parseMentions, plainOf, postsAnnouncements, slugOf, toggleReaction, tokenize } from "./chat-model";
+import { fileKey } from "@/lib/uploadthing";
+import { canPost, chatAdmin, colorOf, emojiOnly, isFileKey, lastLine, parseMentions, plainOf, postsAnnouncements, slugOf, toggleReaction, tokenize } from "./chat-model";
 
 const people = [
   { id: 1, name: "Ada Owner" },
@@ -61,5 +62,24 @@ describe("reactions and looks", () => {
   it("makes channel ids from names", () => {
     expect(slugOf("Talent desk!")).toBe("talent-desk");
     expect(slugOf("✨")).toBe("channel");
+  });
+});
+
+describe("file keys", () => {
+  it("accepts the keys UploadThing uploads get", () => {
+    const key = fileKey("abc123xyz", JSON.stringify(["deck.pdf", 1024, "application/pdf", 1765584000000, "seed"]));
+    expect(isFileKey(key)).toBe(true);
+    expect(isFileKey(fileKey("another-app", "another seed"))).toBe(true);
+  });
+
+  it("turns down keys from the old S3 store, so those files show as not carried over", () => {
+    expect(isFileKey("chat/2026-11/k3j4h5g6f7d8s9a0.pdf")).toBe(false);
+    expect(isFileKey("chat/x")).toBe(false);
+  });
+
+  it("turns down anything that could bend the file link", () => {
+    for (const k of ["", "short", "a".repeat(129), "abc123/../../evil-key-0000000000", "abcdefghijklmnopqrstuvwx?y=1", "abcdefghijklmnopqrstuvwx#y", undefined, null, 42, {}]) {
+      expect(isFileKey(k)).toBe(false);
+    }
   });
 });

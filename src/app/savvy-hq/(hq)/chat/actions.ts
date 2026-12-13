@@ -18,6 +18,7 @@ import {
   TEXT_SIZES,
   canPost,
   chatAdmin,
+  isFileKey,
   parseMentions,
   plainOf,
   slugOf,
@@ -79,7 +80,7 @@ export async function sendMessage(id: string, input: { text?: unknown; reply?: u
   if (!canPost(c, user.roles)) return fail(`Only the owner and admins post in ${c.name}.`);
   const text = String(input.text ?? "").replace(/\s+$/, "").slice(0, 8000);
   const files = (Array.isArray(input.files) ? input.files : [])
-    .filter((f): f is ChatFile => !!f && typeof f === "object" && typeof (f as ChatFile).key === "string" && (f as ChatFile).key.startsWith("chat/"))
+    .filter((f): f is ChatFile => !!f && typeof f === "object" && isFileKey((f as ChatFile).key))
     .slice(0, 6)
     .map((f) => ({ key: f.key, name: String(f.name).slice(0, 200), type: String(f.type).slice(0, 100), size: Number(f.size) || 0 }));
   if (!text.trim() && !files.length) return fail("Write something first.");

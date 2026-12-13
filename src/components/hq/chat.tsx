@@ -35,6 +35,7 @@ import {
   colorOf,
   emojiOnly,
   fsize,
+  isFileKey,
   plainOf,
   tokenize,
 } from "@/lib/hq/chat-model";
@@ -608,7 +609,7 @@ function MessageRow({ m, me, cont, ch, msgs, sel, nameOf, lookOf, members, files
                 </button>
               )}
               {m.files.map((f, i) => (
-                <FileChip key={i} f={f} href={`/savvy-hq/chat/file?c=${encodeURIComponent(ch.id)}&m=${encodeURIComponent(m.id)}&i=${i}`} usable={filesOn && f.key?.startsWith("chat/")} />
+                <FileChip key={i} f={f} href={`/savvy-hq/chat/file?c=${encodeURIComponent(ch.id)}&m=${encodeURIComponent(m.id)}&i=${i}`} usable={filesOn && isFileKey(f.key)} />
               ))}
               {m.text && (
                 <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">
