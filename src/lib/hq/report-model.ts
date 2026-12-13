@@ -183,7 +183,11 @@ function mktAlerts(d: ReportData, m: string) {
 
 /* ── The builder ─────────────────────────────────────────────────────── */
 
-export function buildReport(type: RepType, m: string, d: ReportData): Report {
+/**
+ * A report's slides. `withMoney` false leaves out every amount (books, fees, deal values, pipeline
+ * values, ad spend) for roles that don't see money; counts and rates stay.
+ */
+export function buildReport(type: RepType, m: string, d: ReportData, withMoney = true): Report {
   const M = monthName(m);
   const prevM = addMonth(m, -1);
   const slides: Slide[] = [{ kind: "cover", title: repLabel(type), sub: M }];
@@ -202,7 +206,8 @@ export function buildReport(type: RepType, m: string, d: ReportData): Report {
   const first = (id: number | null) => (d.people.find((p) => p.id === id)?.name ?? "Someone").split(" ")[0];
 
   // The naira account in full, then each other account that had money in or out, on its own.
-  const accounts = d.f ? [d.f, ...d.others.filter((x) => [m, prevM].some((mm) => x.plFor(mm).rev || x.spendFor(mm).total || x.ownerFor(mm).bankIn || x.ownerFor(mm).bankOut))] : [];
+  const books = withMoney ? d.f : null;
+  const accounts = books ? [books, ...d.others.filter((x) => [m, prevM].some((mm) => x.plFor(mm).rev || x.spendFor(mm).total || x.ownerFor(mm).bankIn || x.ownerFor(mm).bankOut))] : [];
   if (type === "finance")
     for (const f of accounts) {
     const N = (v: number) => money(v, f.cur, true);
@@ -335,12 +340,13 @@ export function buildReport(type: RepType, m: string, d: ReportData): Report {
       slides.push({
         kind: "table",
         title: "Ads",
-        head: ["Campaign", "Spend", "Leads", "Cost per lead", "ROAS"],
+        head: withMoney ? ["Campaign", "Spend", "Leads", "Cost per lead", "ROAS"] : ["Campaign", "Leads", "ROAS"],
         rows: ads.slice(0, 8).map((a) => {
           const sp = Number(a.spend) || 0;
           const ld = Number(a.leads) || 0;
           const rv = Number(a.revenue) || 0;
-          return [a.name, money(sp, a.currency || "NGN", true), String(ld), ld ? money(sp / ld, a.currency || "NGN") : "-", sp && rv ? `${(rv / sp).toFixed(1)}x` : "-"];
+          const roas = sp && rv ? `${(rv / sp).toFixed(1)}x` : "-";
+          return withMoney ? [a.name, money(sp, a.currency || "NGN", true), String(ld), ld ? money(sp / ld, a.currency || "NGN") : "-", roas] : [a.name, String(ld), roas];
         }),
       });
     const planned = d.mkt.posts.filter((x) => inMonth(x.date, addMonth(m, 1))).length;
@@ -372,7 +378,7 @@ export function buildReport(type: RepType, m: string, d: ReportData): Report {
         { k: "New leads", v: String(nw.length), s: "added to the CRM" },
         { k: "Follow-ups", v: String(touches), s: "calls, messages, emails, meetings" },
         { k: "Clients won", v: String(won.length), s: won.map(who).slice(0, 3).join(", ") || "-" },
-        { k: "Open pipeline", v: pipe, s: `${open.length} prospects` },
+        withMoney ? { k: "Open pipeline", v: pipe, s: `${open.length} prospects` } : { k: "Open pipeline", v: String(open.length), s: "prospects" },
       ],
     });
     slides.push({
@@ -380,7 +386,7 @@ export function buildReport(type: RepType, m: string, d: ReportData): Report {
       title: "Pipeline by stage",
       rows: SALES_STAGES.filter(([k]) => k !== "lost").map(([k, l]) => {
         const xs = sales.filter((c) => c.stage === k);
-        return { label: l, value: xs.length, display: `${xs.length}${xs.length ? ` · ${each(xs, (c) => c.currency, (c) => c.value)}` : ""}`, color: k === "won" ? GREEN : BLUE };
+        return { label: l, value: xs.length, display: `${xs.length}${xs.length && withMoney ? ` · ${each(xs, (c) => c.currency, (c) => c.value)}` : ""}`, color: k === "won" ? GREEN : BLUE };
       }),
     });
     const src = SOURCES.map((s) => ({ label: s, value: nw.filter((c) => c.source === s).length }))
@@ -393,14 +399,15 @@ export function buildReport(type: RepType, m: string, d: ReportData): Report {
 
   if (type === "clients") {
     const live = d.clients.filter((c) => LIVE.includes(c.status));
-    const rec = each(d.clients.filter((c) => LIVE.includes(c.status) && c.billing !== "project" && c.fee), (c) => c.currency, (c) => c.fee);
+    const retained = d.clients.filter((c) => LIVE.includes(c.status) && c.billing !== "project" && c.fee);
+    const rec = each(retained, (c) => c.currency, (c) => c.fee);
     const renew = live.filter((c) => c.endDate && c.endDate >= d.today && c.endDate <= addDays(d.today, 45));
     slides.push({
       kind: "stats",
       title: "The month in numbers",
       items: [
         { k: "Live clients", v: String(live.length), s: `${live.filter((c) => c.status === "onboarding").length} onboarding` },
-        { k: "Monthly retainers", v: rec, s: "signed recurring fees" },
+        withMoney ? { k: "Monthly retainers", v: rec, s: "signed recurring fees" } : { k: "Monthly retainers", v: String(retained.length), s: "clients on a retainer" },
         { k: "At risk", v: String(live.filter((c) => c.health === "risk").length), s: `${live.filter((c) => c.health === "watch").length} to watch` },
         { k: "Renewing soon", v: String(renew.length), s: "in the next 45 days" },
       ],
@@ -443,8 +450,12 @@ export function buildReport(type: RepType, m: string, d: ReportData): Report {
       items: [
         { k: "Deals live", v: String(live.length), s: "contracted or delivering" },
         { k: "Deals moved forward", v: String(closed.length), s: "this month" },
-        { k: "Deal value", v: val, s: "of deals moved forward" },
-        { k: "DSS commission", v: comm, s: "on those deals" },
+        ...(withMoney
+          ? [
+              { k: "Deal value", v: val, s: "of deals moved forward" },
+              { k: "DSS commission", v: comm, s: "on those deals" },
+            ]
+          : []),
       ],
     });
     slides.push({
@@ -452,7 +463,7 @@ export function buildReport(type: RepType, m: string, d: ReportData): Report {
       title: "Deals by talent",
       rows: d.talents.map((t) => {
         const xs = d.deals.filter((x) => x.talentId === t.id && x.stage !== "lost");
-        return { label: t.name, value: xs.length, display: `${xs.length} deals · ${each(xs, (x) => x.currency, (x) => x.fee)}`, color: ORANGE };
+        return { label: t.name, value: xs.length, display: `${xs.length} deals${withMoney ? ` · ${each(xs, (x) => x.currency, (x) => x.fee)}` : ""}`, color: ORANGE };
       }),
     });
     const talentContacts = new Set(d.contacts.filter((c) => c.kind === "talent").map((c) => c.id));
@@ -515,8 +526,8 @@ export function buildReport(type: RepType, m: string, d: ReportData): Report {
 
   if (type === "overview") {
     const items: StatItem[] = [];
-    if (d.f) {
-      const c = d.f.plFor(m);
+    if (books) {
+      const c = books.plFor(m);
       items.push({ k: "Revenue", v: N(c.rev), s: `${Math.round((c.rev / (d.monthlyGoal || 20000000)) * 100)}% of goal` }, { k: "Net profit", v: N(c.op), s: c.margin !== null ? `${Math.round(c.margin)}% margin` : "-" });
     }
     const live = d.clients.filter((c) => LIVE.includes(c.status));

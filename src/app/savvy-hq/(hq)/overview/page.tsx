@@ -210,7 +210,7 @@ async function Overview() {
               </tbody>
             </table>
           </div>
-          <p className="mt-2 text-xs text-slate">Leave and attendance are not in this version of HQ yet, so everyone active counts as working today.</p>
+          <p className="mt-2 text-xs text-slate">Checked in means they started their day on Today. People on leave today are still listed.</p>
         </Panel>
 
         <Panel>
