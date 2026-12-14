@@ -130,10 +130,10 @@ export function InvoiceDetails({ s }: { s: InvoiceSettings }) {
             </select>
           </Field>
           <Field label="Default terms and notes" full>
-            <textarea rows={2} className={fieldClass} {...bind("footer")} />
+            <textarea rows={2} className={cn(fieldClass, "max-sm:min-h-32")} {...bind("footer")} />
           </Field>
           <Field label="Withholding tax note" full>
-            <textarea rows={2} className={fieldClass} {...bind("whtText")} />
+            <textarea rows={2} className={cn(fieldClass, "max-sm:min-h-32")} {...bind("whtText")} />
           </Field>
           <button type="submit" disabled={pending} className={cn(btn.base, btn.primary, "justify-self-start")}>
             Save invoice details

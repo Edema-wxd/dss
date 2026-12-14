@@ -118,6 +118,11 @@
     font-family: var(--font-fraunces);
     font-variation-settings: "SOFT" 0, "WONK" 1;
   }
+  /* iOS sizes its native date and time fields as content-box, so a full-width one sticks out
+     by its own padding. Turning the native look off makes them size like every other field. */
+  input:is([type="date"], [type="time"], [type="month"], [type="datetime-local"]) {
+    appearance: none;
+  }
 }
 
 @utility text-outline {

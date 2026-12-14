@@ -142,8 +142,9 @@ export function Stepper({ value, onChange, label, dark, disabled }: { value: num
   );
 }
 
+/** 16px text on phones: iOS zooms the page in on any field smaller than that. */
 export const fieldClass =
-  "w-full min-w-0 rounded-xl border-2 border-ink bg-white px-3 py-2 text-[15px] placeholder:text-[#8a8a8e] focus-visible:outline-3 focus-visible:outline-pink/40";
+  "w-full min-w-0 rounded-xl border-2 border-ink bg-white px-3 py-2 text-[15px] max-sm:text-base placeholder:text-[#8a8a8e] focus-visible:outline-3 focus-visible:outline-pink/40";
 
 export function Field({ label, hint, full, children }: { label: string; hint?: string; full?: boolean; children: React.ReactNode }) {
   return (
