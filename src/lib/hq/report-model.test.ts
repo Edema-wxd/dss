@@ -42,6 +42,19 @@ describe("monthly reports", () => {
     expect(Object.keys(stats(r))).toEqual(["Live clients", "Clients won", "Followers", "Team KPI score"]);
     expect(buildReport("finance", "2026-10", { ...d, f: null }).slides.map((s) => s.kind)).toEqual(["cover", "close"]);
   });
+  it("leaves every amount out for roles that don't see money", () => {
+    const ads = [{ name: "Spring push", status: "live", currency: "NGN", spend: 50000, leads: 5, revenue: 200000, budget: 80000, clicks: 300, impressions: 9000 }];
+    const all = (["overview", "finance", "sales", "clients", "talent", "marketing"] as const).map((t) => buildReport(t, "2026-10", { ...d, mkt: { ...d.mkt, ads } }, false));
+    // no currency amount anywhere in the slides, while counts and rates stay
+    expect(JSON.stringify(all)).not.toMatch(/₦|US\$|£/);
+    const [overview, finance, sales, clients, talent, marketing] = all;
+    expect(Object.keys(stats(overview))).not.toContain("Revenue");
+    expect(finance.slides.map((s) => s.kind)).toEqual(["cover", "close"]);
+    expect(stats(sales)).toMatchObject({ "Open pipeline": "1" });
+    expect(stats(clients)).toMatchObject({ "Monthly retainers": "2" });
+    expect(Object.keys(stats(talent))).toEqual(["Deals live", "Deals moved forward"]);
+    expect(marketing.slides.find((s) => s.kind === "table" && s.title === "Ads")).toMatchObject({ head: ["Campaign", "Leads", "ROAS"], rows: [["Spring push", "5", "4.0x"]] });
+  });
   // follow-ups: the call and the brand email count, the note does not
   it("sales, clients, talent and marketing count the month", () => {
     expect(stats(buildReport("sales", "2026-10", d))).toEqual({ "New leads": "2", "Follow-ups": "2", "Clients won": "1", "Open pipeline": "₦300K" });
