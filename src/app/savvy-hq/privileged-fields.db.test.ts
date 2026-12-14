@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { connect, disconnect, isLocalUrl } from "@/lib/driver";
 
-// Mass assignment: every create and save endpoint, called by a signed-in team member who adds
+// Mass assignment: the endpoints that create records or save settings, called by a signed-in team
+// member (edits to existing records go through the same readers, and aren't repeated here) who adds
 // privileged fields to the request (roles, admin flags, a plan, someone else's id). Afterwards the
 // account must be exactly what it was, and nothing they made may carry an id or an author they
 // chose. Against a real Postgres: needs TEST_DATABASE_URL (local, "test" in the name), wiped first.
@@ -109,7 +110,7 @@ describe.skipIf(!usable)("privileged fields in a request are never saved", () =>
     expect(await one(`select count(*)::int as n from desk_users`)).toEqual({ n: 3 });
   });
 
-  it("a manager's every create and save endpoint ignores the extra fields", async () => {
+  it("a manager's create and settings endpoints ignore the extra fields", async () => {
     await signInAs(bo);
     const A = await import("./actions");
     const tasks = await import("./(hq)/tasks/actions");
@@ -148,7 +149,8 @@ describe.skipIf(!usable)("privileged fields in a request are never saved", () =>
     await call("saveIncome", () => finance.saveIncomeAction(null, x({ description: "Fee", amount: 100, date: today })));
     await call("saveAsset", () => finance.saveAssetAction(null, x({ name: "Laptop", cost: 1000, date: today })));
     await call("saveFinanceFigures", () => finance.saveFinanceFigures(x({ loanBalance: 1 })));
-    await call("saveInvoice", () => invoices.saveInvoiceAction(null, x({ items: [{ d: "Work", q: 1, p: 100 }], no: "DSS-0001", issueDate: today, billTo: { name: "Client Co" } })));
+    await call("saveOpenings", () => finance.saveOpeningsAction(x({ cashNGN: 1, cashUSD: 2 })));
+    await call("saveInvoice",() => invoices.saveInvoiceAction(null, x({ items: [{ d: "Work", q: 1, p: 100 }], no: "DSS-0001", issueDate: today, billTo: { name: "Client Co" } })));
     await call("saveBank", () => invoices.saveBank(x({ bank: "Bank", name: "DSS", number: "0123456789" })));
     await call("saveInvoiceDetails", () => invoices.saveInvoiceDetails(x({})));
     await call("saveKpi", () => kpis.saveKpi(null, x({ title: "Calls", target: 10, ownerId: bo })));

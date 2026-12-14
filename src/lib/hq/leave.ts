@@ -5,6 +5,7 @@ import { type Read, type Row, read, readOne } from "../driver";
 import { type Role, cleanRoles } from "./access";
 import { newId } from "./data";
 import { type LeaveItem, type Pattern, type PatternReq, patternOf } from "./leave-model";
+import { assertWritableColumns } from "./protected-fields";
 import type { FieldMap } from "./sales";
 
 type Stmt = [text: string, params: unknown[]];
@@ -84,9 +85,9 @@ export function patchLeaveStmt(id: string, patch: Partial<LeaveItem> & { reviewe
   const sets: string[] = [];
   const params: unknown[] = [id];
   for (const [k, v] of Object.entries(patch)) {
-    const f = FIELDS[k];
-    if (!f) continue;
-    const [col, cast] = f;
+    if (!Object.hasOwn(FIELDS, k)) continue;
+    const [col, cast] = FIELDS[k];
+    assertWritableColumns("hq_leave", [col]);
     params.push(cast === "jsonb" ? JSON.stringify(v ?? null) : v === "" && cast !== "text" ? null : v);
     sets.push(`${col} = $${params.length}::${cast}`);
     // the answer just set, not the one before (a single update reads the old row)

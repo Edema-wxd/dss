@@ -47,12 +47,13 @@ export async function patchRow(table: string, id: string, patch: Record<string, 
   if (stmt) await (await db()).query(...stmt);
 }
 
-/** patchRow's statement, for `batch()` (null when nothing in the patch is a known field). */
-export function patchStmt(table: string, id: string, patch: Record<string, unknown>, fields: FieldMap): [string, unknown[]] | null {
+/**
+ * The "col = $n::cast" pairs for an update, adding their values to `params`. Only keys in the field
+ * map are written (anything else a caller passes is dropped), and never a protected column.
+ */
+export function assignments(table: string, patch: Record<string, unknown>, fields: FieldMap, params: unknown[]) {
   const sets: string[] = [];
-  const params: unknown[] = [id];
   for (const [k, v] of Object.entries(patch)) {
-    // only keys in the field map are written; anything else a caller passes is dropped
     if (!Object.hasOwn(fields, k)) continue;
     const [col, cast] = fields[k];
     assertWritableColumns(table, [col]);
@@ -60,6 +61,13 @@ export function patchStmt(table: string, id: string, patch: Record<string, unkno
     params.push(value);
     sets.push(`${col} = $${params.length}::${cast}`);
   }
+  return sets;
+}
+
+/** patchRow's statement, for `batch()` (null when nothing in the patch is a known field). */
+export function patchStmt(table: string, id: string, patch: Record<string, unknown>, fields: FieldMap): [string, unknown[]] | null {
+  const params: unknown[] = [id];
+  const sets = assignments(table, patch, fields, params);
   if (!sets.length) return null;
   return [`update ${table} set ${sets.join(", ")}, updated_at = now() where id = $1`, params];
 }
