@@ -59,15 +59,17 @@ export function SettingsView({ me, canEditGoals, owner, general, workday, backup
     <div className="grid gap-4">
       {owner && (
         <Panel className={cn(backupDays === null || backupDays > 30 ? "border-pink" : "")}>
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="min-w-0 flex-1">
-              <h2 className="text-lg font-bold">Monthly backup</h2>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <div className="min-w-0 sm:flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-lg font-bold">Monthly backup</h2>
+                {(backupDays === null || backupDays > 30) && <Pill tone="rose">Due</Pill>}
+              </div>
               <p className="text-sm text-slate">
                 Download everything in HQ as one file and keep it in Google Drive. Passwords are never included.{" "}
                 {backupDays === null ? "No backup yet." : `Last backup ${backupDays === 0 ? "today" : `${backupDays} day${backupDays === 1 ? "" : "s"} ago`}.`}
               </p>
             </div>
-            {(backupDays === null || backupDays > 30) && <Pill tone="rose">Due</Pill>}
             <a href="/savvy-hq/settings/backup" download className={cn(btn.base, btn.primary)}>
               <Download className="size-4" aria-hidden /> Download a backup
             </a>
@@ -97,7 +99,7 @@ export function SettingsView({ me, canEditGoals, owner, general, workday, backup
           </Field>
           <Field label="Email me">
             <select className={fieldClass} {...profile.bind("notifyMode")}>
-              <option value="instant">Every update, plus a morning summary</option>
+              <option value="instant">Every update + morning summary</option>
               <option value="digest">Only the morning summary</option>
               <option value="off">Nothing, I&apos;ll check HQ</option>
             </select>
@@ -227,8 +229,8 @@ function RecordsSheet({ on, url, last }: { on: boolean; url: string; last: SyncS
     : [];
   return (
     <Panel className={cn(last && !last.ok ? "border-pink" : "")}>
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="min-w-0 flex-1">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+        <div className="min-w-0 wrap-anywhere sm:flex-1">
           <h2 className="text-lg font-bold">DSS HQ Records sheet</h2>
           <p className="text-sm text-slate">
             {on
@@ -248,15 +250,19 @@ function RecordsSheet({ on, url, last }: { on: boolean; url: string; last: SyncS
             </ul>
           )}
         </div>
-        {url && (
-          <a href={url} target="_blank" rel="noreferrer" className={cn(btn.base, btn.plain)}>
-            Open the sheet
-          </a>
-        )}
-        {on && (
-          <button type="button" disabled={pending} onClick={() => run(syncSheetNowAction)} className={cn(btn.base, btn.primary)}>
-            {pending ? "Syncing…" : "Sync now"}
-          </button>
+        {(url || on) && (
+          <div className="flex gap-3 sm:shrink-0">
+            {url && (
+              <a href={url} target="_blank" rel="noreferrer" className={cn(btn.base, btn.plain, "flex-1 sm:flex-none")}>
+                Open the sheet
+              </a>
+            )}
+            {on && (
+              <button type="button" disabled={pending} onClick={() => run(syncSheetNowAction)} className={cn(btn.base, btn.primary, "flex-1 sm:flex-none")}>
+                {pending ? "Syncing…" : "Sync now"}
+              </button>
+            )}
+          </div>
         )}
       </div>
     </Panel>
