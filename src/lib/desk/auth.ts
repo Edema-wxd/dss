@@ -87,15 +87,26 @@ export async function createUser(u: { name: string; email: string; password: str
 }
 
 /**
- * The very first account, made an Owner so someone can run HQ. In one statement, so two people
- * setting up at the same moment can't both become owners: the second gets null.
+ * The very first account, made an Owner so someone can run HQ. Null once there is an account.
+ *
+ * Checking for an empty table isn't enough: two people setting up at once would both see it empty.
+ * So the same statement first claims a row in app_meta, whose key is unique. Postgres makes a second
+ * claim wait for the first to finish, then gives it nothing, and no claim means no account.
  */
 export async function createFirstOwner(u: { name: string; email: string; password: string }) {
-  const rows = await (await db()).query(
-    `insert into desk_users (name, email, role, roles, password_hash)
-     select $1, lower($2), 'admin', array['Owner'], $3 where not exists (select 1 from desk_users)
+  const hash = await hashPassword(u.password);
+  const q = await db();
+  // a claim left from before the accounts were cleared out would block setup for good
+  await q.query(`delete from app_meta where key = 'first_owner' and not exists (select 1 from desk_users)`);
+  const rows = await q.query(
+    `with claim as (
+       insert into app_meta (key, value) select 'first_owner', now()::text where not exists (select 1 from desk_users)
+       on conflict (key) do nothing returning key
+     )
+     insert into desk_users (name, email, role, roles, password_hash)
+     select $1, lower($2), 'admin', array['Owner'], $3 from claim
      returning id::int`,
-    [u.name.trim(), u.email.trim(), await hashPassword(u.password)],
+    [u.name.trim(), u.email.trim(), hash],
   );
   return rows[0] ? Number(rows[0].id) : null;
 }

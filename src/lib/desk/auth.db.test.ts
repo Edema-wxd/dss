@@ -63,4 +63,18 @@ describe.skipIf(!usable)("sign-in sessions", () => {
     expect(left).toHaveLength(2);
     for (const s of left) expect(s.secs).toBeLessThanOrEqual(24 * 3600);
   });
+
+  it("makes one owner however many people set up an empty HQ at once", async () => {
+    // several rounds, as a race doesn't show every time; each also starts over from an emptied table
+    for (let round = 0; round < 10; round++) {
+      await sql.query(`delete from desk_users`);
+      const ids = await Promise.all(
+        [1, 2, 3, 4, 5].map((n) => auth.createFirstOwner({ name: `Person ${n}`, email: `p${n}@example.test`, password: "a-long-password" })),
+      );
+      const made = ids.filter((id) => id !== null);
+      expect(made).toHaveLength(1);
+      expect(await sql.query(`select id::int, roles from desk_users`)).toEqual([{ id: made[0], roles: ["Owner"] }]);
+    }
+    expect(await auth.createFirstOwner({ name: "Late", email: "late@example.test", password: "a-long-password" })).toBeNull();
+  });
 });
