@@ -344,10 +344,10 @@ The `admin` branch is deployed to Cloudflare with [OpenNext](https://opennext.js
 On every build, Finance and Marketing charts load in the browser only (`src/components/hq/charts-lazy.tsx`), which keeps Recharts out of the server bundle.
 
 **Deploying:**
-- **From your machine:** run `npx wrangler login` once, then `npm run deploy:cloudflare`. Don't run two builds in the same folder at the same time.
-- **From GitHub:** the Worker is connected to this repository through Cloudflare Workers Builds:
+- **From GitHub (the normal way):** merging or pushing to `admin` builds and deploys the Worker through Cloudflare Workers Builds. It takes about three minutes, with nothing to run by hand.
   - Build command: `npm run build:cloudflare`
   - Deploy command: `npx wrangler deploy`
+- **From your machine (the fallback):** run `npx wrangler login` once, then `npm run deploy:cloudflare`. Move `.env.local` out of the folder first: OpenNext copies its values into the Worker. Don't run two builds in the same folder at the same time.
 - **npm version:** Cloudflare's builder uses npm 10, which is stricter about the lock file than npm 11. If its `npm ci` fails with `EUSAGE`, regenerate the lock file with `npx npm@10 install`.
 - **Logs:** Cloudflare dashboard → Workers → `dss-hq` → Logs, or `npx wrangler tail dss-hq`.
 
@@ -360,7 +360,7 @@ On every build, Finance and Marketing charts load in the browser only (`src/comp
 - **Browser tests** (`e2e/admin.spec.ts`) start `next start` against `E2E_DATABASE_URL`. This must be a *local* database with `e2e` in its name, because it is wiped before every run. Default: `postgres://localhost:5432/dss_e2e`. Run `npm run build` first, and `npx playwright install chromium` once.
 - **CI** (`.github/workflows/ci.yml`) runs on every pull request and on pushes to `main`. It runs lint, type check, unit and database tests on a Postgres 17 service, build, and browser tests.
 - **Known flaky tests:** the Messages test (picking a mention, then pressing Enter) and the push-notification test fail on CI now and then. A rerun passes.
-- A pull request also shows the Vercel preview and the Cloudflare "Workers Builds: dss-hq" check.
+- A pull request also shows the Vercel preview and the Cloudflare "Workers Builds: dss-hq" check. The Cloudflare check fails on every branch except `admin` for now (see [Unfinished work](#unfinished-work)), so it doesn't block a merge.
 
 ---
 
@@ -394,7 +394,8 @@ Status at handover (December 2026).
   **Don't run the import against production again.** It overwrites existing rows with the export's values and brings back the removed people.
 - [ ] **Remaining Cloudflare secrets.** Only `DATABASE_URL` is set on `dss-hq`. Add the rest from [Settings and secrets](#settings-and-secrets) as type Secret: `HQ_LINK_SECRET`, `UPLOADTHING_TOKEN`, the `SMTP_*` set, the VAPID pair, and the Google service account with `HQ_RECORDS_SHEET_ID`.
 - [ ] **Set `CRON_SECRET` on the Worker.** The scheduled jobs belong to `admin`, but the Worker doesn't have the secret yet, so **no jobs run anywhere** today.
-- [ ] **Cloudflare Workers Builds keeps failing** on pushes to `admin` without a reason shown on GitHub. Deploying from a terminal works. Read the build log in the Cloudflare dashboard and fix the cause.
+- [x] **Cloudflare Workers Builds on `admin`** (working since 2026-12-10). Merging into `admin` deploys HQ.
+- [ ] **Cloudflare Workers Builds fails on every other branch**, so pull requests show a red "Workers Builds: dss-hq" check. It doesn't affect the live site. The cause isn't known: read the build log in the Cloudflare dashboard and fix it, or turn off builds for non-production branches in the Worker's build settings.
 - [ ] **Remove the old `savvyhq.` custom domain** (no hyphen) from the Worker. The code now only recognises `savvy-hq.`.
 - [ ] **`main` still carries the original staff desk** at www.digitalsavvystudios.com/admin (from before HQ). Under the branch rules staff tools belong to `admin`. Once the team uses savvy-hq, remove `/admin` from `main`, and add a redirect to savvy-hq.digitalsavvystudios.com/session-desk.
 - [ ] **Bring website improvements made on `dev` to `main`.** `main` was last updated in early November. Website changes made on `dev` since then (if any are wanted) go to `main` as their own pull request, not by merging `dev`.
