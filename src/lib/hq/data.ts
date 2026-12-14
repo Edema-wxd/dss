@@ -6,6 +6,7 @@ import { type Read, read, readOne } from "../driver";
 import { cleanRoles, type Role } from "./access";
 import { kpiPercent, lagosToday, periodKey, periodStart } from "./work";
 import { byCur } from "./money";
+import { assertWritableColumns } from "./protected-fields";
 
 // Reading and writing HQ's day-to-day work: people, tasks, standups, KPIs, procedures and
 // settings, plus the read-only client and CRM figures Today and the Command centre show.
@@ -280,8 +281,9 @@ export function updateTaskStmt(id: string, patch: TaskInput & { carried?: number
       sets.push(`carried = $${params.length}::integer`);
       continue;
     }
-    const f = TASK_FIELDS[k];
-    if (!f) continue;
+    if (!Object.hasOwn(TASK_FIELDS, k)) continue;
+    const f = TASK_FIELDS[k as keyof TaskInput];
+    assertWritableColumns("hq_tasks", [f[0]]);
     params.push(k === "checklist" ? JSON.stringify(v ?? []) : v === "" && f[1] !== "text" ? null : v);
     sets.push(`${f[0]} = $${params.length}::${f[1]}`);
   }

@@ -3,6 +3,7 @@ import { cache } from "react";
 import { db } from "../desk/db";
 import { type Read, read, readOne } from "../driver";
 import { type Task, type TaskInput, newId } from "./data";
+import { assertWritableColumns } from "./protected-fields";
 import type { Onboarding } from "./sales-model";
 
 // Clients, CRM contacts, contracts and their timelines. Callers check access first.
@@ -51,9 +52,10 @@ export function patchStmt(table: string, id: string, patch: Record<string, unkno
   const sets: string[] = [];
   const params: unknown[] = [id];
   for (const [k, v] of Object.entries(patch)) {
-    const f = fields[k];
-    if (!f) continue;
-    const [col, cast] = f;
+    // only keys in the field map are written; anything else a caller passes is dropped
+    if (!Object.hasOwn(fields, k)) continue;
+    const [col, cast] = fields[k];
+    assertWritableColumns(table, [col]);
     const value = cast === "jsonb" ? JSON.stringify(v ?? null) : v === "" && cast !== "text" ? null : v;
     params.push(value);
     sets.push(`${col} = $${params.length}::${cast}`);

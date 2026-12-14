@@ -66,8 +66,16 @@ async function readListUsers() {
   return readOne(await db(), usersRead);
 }
 
-export async function createUser(u: { name: string; email: string; password: string; roles: Role[] }) {
-  const roles = cleanRoles(u.roles);
+/** What a new account gets when no role is chosen for it: a normal team member, never an owner. */
+export const DEFAULT_ROLES: readonly Role[] = ["Contributor"];
+
+/**
+ * Adds an account. Roles are decided by the server: the caller is an owner on the Team page, or
+ * nobody picks and the account is a normal team member. Never pass roles from a request body.
+ */
+export async function createUser(u: { name: string; email: string; password: string; roles?: readonly Role[] }) {
+  const picked = cleanRoles(u.roles ?? []);
+  const roles = picked.length ? picked : [...DEFAULT_ROLES];
   const rows = await (await db()).query(`insert into desk_users (name, email, role, roles, password_hash) values ($1, lower($2), $3, $4, $5) returning id::int`, [
     u.name.trim(),
     u.email.trim(),
@@ -76,6 +84,20 @@ export async function createUser(u: { name: string; email: string; password: str
     await hashPassword(u.password),
   ]);
   return Number(rows[0].id);
+}
+
+/**
+ * The very first account, made an Owner so someone can run HQ. In one statement, so two people
+ * setting up at the same moment can't both become owners: the second gets null.
+ */
+export async function createFirstOwner(u: { name: string; email: string; password: string }) {
+  const rows = await (await db()).query(
+    `insert into desk_users (name, email, role, roles, password_hash)
+     select $1, lower($2), 'admin', array['Owner'], $3 where not exists (select 1 from desk_users)
+     returning id::int`,
+    [u.name.trim(), u.email.trim(), await hashPassword(u.password)],
+  );
+  return rows[0] ? Number(rows[0].id) : null;
 }
 
 export async function setUserRoles(id: number, roles: Role[]) {

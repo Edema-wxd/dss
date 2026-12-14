@@ -7,6 +7,7 @@ import * as store from "@/lib/desk/db";
 import { canEditGoals, isOwner } from "@/lib/hq/access";
 import { recordsSheetOn, syncRecordsSheetNow } from "@/lib/hq/records-sheet";
 import * as data from "@/lib/hq/data";
+import { withoutProtected } from "@/lib/hq/protected-fields";
 
 const fail = (error: string): ActionResult => ({ ok: false, error });
 const text = (v: unknown, max = 200) => String(v ?? "").slice(0, max).trim();
@@ -16,8 +17,10 @@ const numIn = (v: unknown, min: number, max: number) => {
   return v === "" || v === null || v === undefined || !Number.isFinite(n) ? undefined : Math.min(max, Math.max(min, n));
 };
 
-export async function saveProfile(input: Record<string, unknown>): Promise<ActionResult> {
+export async function saveProfile(raw: Record<string, unknown>): Promise<ActionResult> {
   const user = await requireModule("settings");
+  // your own profile: name and contact details only. Roles, access and your id are never read from here.
+  const input = withoutProtected(raw);
   const name = text(input.name, 80);
   if (!name) return fail("Your name can't be blank.");
   const notifyEmail = text(input.notifyEmail, 200);
@@ -40,8 +43,9 @@ export async function saveProfile(input: Record<string, unknown>): Promise<Actio
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
-export async function saveGoals(input: Record<string, unknown>): Promise<ActionResult> {
+export async function saveGoals(raw: Record<string, unknown>): Promise<ActionResult> {
   const user = await requireModule("settings");
+  const input = withoutProtected(raw);
   if (!canEditGoals(user.roles)) return fail("Only an owner or operations can change the goals and working hours.");
   const start = text(input.start, 5);
   const end = text(input.end, 5);
