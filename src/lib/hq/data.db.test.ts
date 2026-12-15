@@ -109,4 +109,21 @@ describe.skipIf(!usable)("work data in Postgres", () => {
     expect(JSON.stringify(b.people)).not.toContain("scrypt");
     expect(Object.keys(b)).not.toContain("desk_sessions");
   });
+
+  it("keeps someone's leave and attendance when their account is removed", async () => {
+    const { createUser, removeUser, listUsers } = await import("../desk/auth");
+    const sql = connect(url);
+    const cy = await createUser({ name: "Cy Leaver", email: "cy@example.test", password: "a-long-password", roles: ["Contributor"] });
+    await sql.query(`insert into hq_leave (id, user_id, type, start_date, end_date, status) values ('lv-cy', $1, 'annual', '2026-12-01', '2026-12-02', 'approved')`, [cy]);
+    await sql.query(`insert into hq_time (user_id, day) values ($1, '2026-12-03')`, [cy]);
+    await removeUser(cy);
+    const [leave] = await sql.query(`select user_id::int from hq_leave where id = 'lv-cy'`);
+    expect(leave.user_id).toBe(cy); // a leave row with no person would read as a public holiday
+    expect(await sql.query(`select 1 from hq_time where user_id = $1`, [cy])).toHaveLength(1);
+    expect((await listUsers()).map((u) => u.id)).not.toContain(cy);
+    expect((await data.listPeople()).find((p) => p.id === cy)).toMatchObject({ name: "Cy Leaver", active: false });
+    // adding the same email again brings the account back rather than failing
+    expect(await createUser({ name: "Cy Back", email: "cy@example.test", password: "another-long-one", roles: ["Contributor"] })).toBe(cy);
+    await expect(createUser({ name: "Cy Twice", email: "cy@example.test", password: "another-long-one", roles: ["Contributor"] })).rejects.toThrow();
+  });
 });

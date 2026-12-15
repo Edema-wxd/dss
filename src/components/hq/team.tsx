@@ -104,7 +104,7 @@ function MemberRow({ m, me, canManage }: { m: TeamMember; me: DeskUser; canManag
                 tone="ghost"
                 className="text-pink"
                 disabled={pending}
-                onClick={() => window.confirm(`Remove ${m.name}'s account? Their name stays on past activity.`) && run(() => removeTeamMember(m.id))}
+                onClick={() => window.confirm(`Remove ${m.name}'s account? They can't sign in and leave the Team list. Their tasks, leave and attendance stay in HQ.`) && run(() => removeTeamMember(m.id))}
               >
                 Remove account
               </Button>

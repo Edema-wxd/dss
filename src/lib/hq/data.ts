@@ -681,10 +681,14 @@ export async function backupData() {
     `select table_name as name from information_schema.tables where table_schema = 'public'
        and (table_name like 'hq\\_%' or table_name like 'vs\\_%' or table_name = 'desk_audit') and table_name <> 'hq_push_subs' order by table_name`,
   )) as { name: string }[];
+  // every table in one call (one read-only transaction on Neon, so it's also one consistent moment):
+  // a query per table would pass the 50 outgoing calls a request may make on Cloudflare's free plan
+  const results = await q.many([
+    ...tables.map(({ name }): [string] => [`select * from ${name}`]),
+    [`select id, email, name, roles, active, removed_at, title, hours, whatsapp, notify_email, notify_mode, pattern, joined_at, kpi_self, hq_uid, extra from desk_users`],
+  ]);
   const out: Record<string, unknown[]> = {};
-  for (const { name } of tables) out[name] = await q.query(`select * from ${name}`);
-  out.people = await q.query(
-    `select id, email, name, roles, active, title, hours, whatsapp, notify_email, notify_mode, pattern, joined_at, kpi_self, hq_uid, extra from desk_users`,
-  );
+  tables.forEach(({ name }, i) => (out[name] = results[i]));
+  out.people = results[tables.length];
   return out;
 }
