@@ -57,7 +57,7 @@ export const listUsers = cache(readListUsers);
 
 /** Everyone with an account, as the Team page lists them: listUsers as a read to share a round trip. */
 export const usersRead: Read<TeamMember[]> = read(
-  `select ${USER_COLS}, active, title, password_hash like 'scrypt$%' as "hasPassword" from desk_users order by active desc, id`,
+  `select ${USER_COLS}, active, title, password_hash like 'scrypt$%' as "hasPassword" from desk_users where removed_at is null order by active desc, id`,
   undefined,
   (rows) => rows.map((r) => ({ ...r, roles: cleanRoles(r.roles) })) as TeamMember[],
 );
@@ -76,13 +76,17 @@ export const DEFAULT_ROLES: readonly Role[] = ["Contributor"];
 export async function createUser(u: { name: string; email: string; password: string; roles?: readonly Role[] }) {
   const picked = cleanRoles(u.roles ?? []);
   const roles = picked.length ? picked : [...DEFAULT_ROLES];
-  const rows = await (await db()).query(`insert into desk_users (name, email, role, roles, password_hash) values ($1, lower($2), $3, $4, $5) returning id::int`, [
-    u.name.trim(),
-    u.email.trim(),
-    legacyRole(roles),
-    roles,
-    await hashPassword(u.password),
-  ]);
+  // an email that belongs to a removed account brings that account back, with its history;
+  // one that belongs to someone still on the team returns no row, which is an error
+  const rows = await (await db()).query(
+    `insert into desk_users (name, email, role, roles, password_hash) values ($1, lower($2), $3, $4, $5)
+     on conflict (email) do update set name = excluded.name, role = excluded.role, roles = excluded.roles,
+       password_hash = excluded.password_hash, active = true, removed_at = null
+       where desk_users.removed_at is not null
+     returning id::int`,
+    [u.name.trim(), u.email.trim(), legacyRole(roles), roles, await hashPassword(u.password)],
+  );
+  if (!rows[0]) throw new Error("That email already has an account.");
   return Number(rows[0].id);
 }
 
@@ -131,8 +135,18 @@ export async function setUserPassword(id: number, password: string) {
   ]);
 }
 
-export async function deleteUser(id: number) {
-  await (await db()).query(`delete from desk_users where id = $1`, [id]);
+/**
+ * Takes someone off the team without deleting their row. Deleting it would wipe their attendance
+ * and turn their leave into public holidays (leave with no person attached means a holiday), so
+ * the row stays for history: switched off, password cleared, signed out everywhere, and left out
+ * of the Team list. Adding the same email later brings the account back (see createUser).
+ */
+export async function removeUser(id: number) {
+  await (await db()).batch([
+    [`update desk_users set active = false, removed_at = now(), password_hash = '' where id = $1`, [id]],
+    [`delete from desk_sessions where user_id = $1`, [id]],
+    [`delete from hq_push_subs where user_id = $1`, [id]],
+  ]);
 }
 
 export async function signIn(email: string, password: string) {

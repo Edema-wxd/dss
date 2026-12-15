@@ -116,6 +116,9 @@ const PEOPLE = [
   `alter table desk_users add column if not exists pattern jsonb`,
   `alter table desk_users add column if not exists joined_at timestamptz`,
   `alter table desk_users add column if not exists extra jsonb not null default '{}'`,
+  // "Remove account" keeps the row (deleting it would turn their leave into team-wide holidays and
+  // drop their attendance), so a removed person is switched off, can't sign in and leaves the Team list
+  `alter table desk_users add column if not exists removed_at timestamptz`,
   // existing desk admins become Owner; everyone else starts as Contributor until the owner picks
   `update desk_users set roles = case when role = 'admin' then array['Owner'] else array['Contributor'] end where roles = '{}'`,
   // so the HQ import can add the feed's one activity line without doubling it on a second run

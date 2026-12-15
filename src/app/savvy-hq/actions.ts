@@ -29,7 +29,7 @@ import {
   createFirstOwner,
   createUser,
   currentUser,
-  deleteUser,
+  removeUser,
   listUsers,
   ownerOrNull,
   requireModule,
@@ -354,8 +354,8 @@ export async function removeTeamMember(id: number): Promise<ActionResult> {
   const users = await listUsers();
   const gone = users.find((u) => u.id === Number(id));
   if (gone && !keepsAnOwner(users, gone.id, null)) return fail("Someone else needs to be an Owner first.");
-  await deleteUser(Number(id));
-  await audit(user, "team.remove", gone?.email ?? `user ${id}`, gone ? `Removed ${memberLabel(gone)}` : `Removed user ${id}`);
+  await removeUser(Number(id));
+  await audit(user, "team.remove", gone?.email ?? `user ${id}`, gone ? `Removed ${memberLabel(gone)}; their history stays` : `Removed user ${id}`);
   refresh();
   return { ok: true, message: "Removed" };
 }
