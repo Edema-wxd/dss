@@ -5,7 +5,7 @@ import { type Read, read, combine, readAll, readOne } from "../driver";
 import { newId } from "./data";
 import { type Asset, type Booked, type BookedLine, type Books, type Budget, catGroup, type Expense, type FinClient, type FinSettings, type Income, addMonth, finance, monthKey } from "./finance-model";
 import { type Invoice, type InvoiceSettings, type InvPayment, blankInvoice, invCalc, invMoney, nextInvNo, payoutFor } from "./invoice-model";
-import { type FieldMap, activityStmt, patchStmt } from "./sales";
+import { type FieldMap, activityStmt, assignments, patchStmt } from "./sales";
 import { CURRENCIES, asCur } from "./money";
 import { addDays, lagosToday } from "./work";
 
@@ -517,19 +517,6 @@ const isDupNo = (e: unknown) => {
   return x.code === "23505" && (x.constraint === "hq_fin_invoices_no" || String(x.message ?? "").includes("hq_fin_invoices_no"));
 };
 
-/** The "col = $n::cast" pairs patchStmt makes (blank dates and numbers become null), adding their values to params. */
-function assignments(patch: Record<string, unknown>, fields: FieldMap, params: unknown[]) {
-  const sets: string[] = [];
-  for (const [k, v] of Object.entries(patch)) {
-    const f = fields[k];
-    if (!f) continue;
-    const [col, cast] = f;
-    params.push(cast === "jsonb" ? JSON.stringify(v ?? null) : v === "" && cast !== "text" ? null : v);
-    sets.push(`${col} = $${params.length}::${cast}`);
-  }
-  return sets;
-}
-
 /** A new invoice's writes, for one batch: the row, its fields, when it was sent, and the client's timeline. */
 function newInvoiceStmts(iid: string, i: InvoiceDraft, actor: Actor, send: boolean): Stmt[] {
   const sending = send && i.status === "draft";
@@ -565,7 +552,7 @@ export async function saveInvoice(id: string | null, draft: InvoiceDraft, actor:
     const patch: Record<string, unknown> = { ...i, status: sending ? "sent" : i.status };
     if (opts.keepPayments) delete patch.payments;
     const params: unknown[] = [id];
-    const sets = assignments(patch, INV_FIELDS, params);
+    const sets = assignments("hq_fin_invoices", patch, INV_FIELDS, params);
     if (opts.keepPayments) {
       params.push(opts.keepPayments.filter((n) => Number.isInteger(n)));
       sets.push(

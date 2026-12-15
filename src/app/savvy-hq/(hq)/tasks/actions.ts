@@ -8,6 +8,7 @@ import { ownTasksOnly } from "@/lib/hq/access";
 import * as A from "@/lib/hq/alerts-model";
 import * as data from "@/lib/hq/data";
 import { notifyStmt } from "@/lib/hq/notify";
+import { withoutProtected } from "@/lib/hq/protected-fields";
 import { completeTask, completeTaskStmts } from "@/lib/hq/task-ops";
 import { ESTIMATES, PRIORITIES, REPEATS, TASK_STATUS, lagosToday, nextWorkingDay, parseCapture, relDay } from "@/lib/hq/work";
 
@@ -79,7 +80,7 @@ export async function captureTask(raw: string): Promise<ActionResult> {
 export async function addTask(input: Record<string, unknown>): Promise<ActionResult> {
   const user = await requireModule("tasks");
   const found: { who?: data.Person | null } = {};
-  const t = await readTask(user, { assigneeId: user.id, ...input }, found);
+  const t = await readTask(user, { assigneeId: user.id, ...withoutProtected(input) }, found);
   if (typeof t === "string") return fail(t);
   if (!t.title) return fail("Give the task a title.");
   const who = t.assigneeId === null || t.assigneeId === undefined ? undefined : (found.who ?? undefined);

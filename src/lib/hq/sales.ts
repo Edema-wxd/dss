@@ -3,6 +3,7 @@ import { cache } from "react";
 import { db } from "../desk/db";
 import { type Read, read, readOne } from "../driver";
 import { type Task, type TaskInput, newId } from "./data";
+import { assertWritableColumns } from "./protected-fields";
 import type { Onboarding } from "./sales-model";
 
 // Clients, CRM contacts, contracts and their timelines. Callers check access first.
@@ -46,18 +47,27 @@ export async function patchRow(table: string, id: string, patch: Record<string, 
   if (stmt) await (await db()).query(...stmt);
 }
 
-/** patchRow's statement, for `batch()` (null when nothing in the patch is a known field). */
-export function patchStmt(table: string, id: string, patch: Record<string, unknown>, fields: FieldMap): [string, unknown[]] | null {
+/**
+ * The "col = $n::cast" pairs for an update, adding their values to `params`. Only keys in the field
+ * map are written (anything else a caller passes is dropped), and never a protected column.
+ */
+export function assignments(table: string, patch: Record<string, unknown>, fields: FieldMap, params: unknown[]) {
   const sets: string[] = [];
-  const params: unknown[] = [id];
   for (const [k, v] of Object.entries(patch)) {
-    const f = fields[k];
-    if (!f) continue;
-    const [col, cast] = f;
+    if (!Object.hasOwn(fields, k)) continue;
+    const [col, cast] = fields[k];
+    assertWritableColumns(table, [col]);
     const value = cast === "jsonb" ? JSON.stringify(v ?? null) : v === "" && cast !== "text" ? null : v;
     params.push(value);
     sets.push(`${col} = $${params.length}::${cast}`);
   }
+  return sets;
+}
+
+/** patchRow's statement, for `batch()` (null when nothing in the patch is a known field). */
+export function patchStmt(table: string, id: string, patch: Record<string, unknown>, fields: FieldMap): [string, unknown[]] | null {
+  const params: unknown[] = [id];
+  const sets = assignments(table, patch, fields, params);
   if (!sets.length) return null;
   return [`update ${table} set ${sets.join(", ")}, updated_at = now() where id = $1`, params];
 }

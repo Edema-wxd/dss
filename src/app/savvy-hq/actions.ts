@@ -26,6 +26,7 @@ import {
   type DeskUser,
   type TeamMember,
   countUsers,
+  createFirstOwner,
   createUser,
   currentUser,
   deleteUser,
@@ -40,6 +41,7 @@ import {
   startSession,
 } from "@/lib/desk/auth";
 import { type Role, cleanRoles, isOwner } from "@/lib/hq/access";
+import { withoutProtected } from "@/lib/hq/protected-fields";
 
 export type ActionResult = { ok: true; message?: string } | { ok: false; error: string };
 
@@ -92,8 +94,9 @@ export async function setupFirstUser(_: ActionResult | null, form: FormData): Pr
   if (!name) return fail("Add your name.");
   if (!emailOk(email)) return fail("Enter a valid email.");
   if (password.length < 10) return fail("Use a password of at least 10 characters.");
-  await createUser({ name, email, password, roles: ["Owner"] });
-  const first = (await listUsers())[0];
+  const id = await createFirstOwner({ name, email, password });
+  if (id === null) return fail("HQ already has an account. Sign in instead.");
+  const first = (await listUsers()).find((u) => u.id === id)!;
   await startSession(first.id);
   await audit(first, "auth.setup", first.email, `${first.name} created the first HQ account`);
   redirect("/savvy-hq");
@@ -232,8 +235,9 @@ const NUMERIC: EditableSetting[] = [
 ];
 const FLAGS: EditableSetting[] = ["applications_open", "waitlist_when_full"];
 
-export async function saveSettings(input: Partial<Record<EditableSetting, unknown>>): Promise<ActionResult> {
+export async function saveSettings(raw: Partial<Record<EditableSetting, unknown>>): Promise<ActionResult> {
   const user = await requireModule("sessions");
+  const input = withoutProtected(raw);
   const values: Partial<Record<EditableSetting, string>> = {};
   for (const k of EDITABLE_SETTINGS) {
     if (!(k in input)) continue;
