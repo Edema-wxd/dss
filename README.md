@@ -219,6 +219,7 @@ Sidebar order, grouped as in the app:
 - **Talent and marketing:**
   - **Talent:** profiles, rate cards, a brand tracker and goals.
   - **Marketing:** accounts, ads, planner, publicity, website and news.
+  - **Blog:** The Visibility Brief. A block editor with five templates, search and AI-answer checks, links and suggested reads; the Posts list with refresh and orphan flags; AI-visibility tracking; and site settings (crawlers, topic hubs, who can publish). Open to every role but Contractor; the Blog's own Owner, Editor and Writer roles decide who publishes (`blog-model.ts`). Posts live in `hq_blog_posts`, settings in `hq_settings` under `blog`. The website doesn't show posts yet: its blog pages on `main` still have to read them. Search Console and analytics figures are samples until those are connected.
 - **Money:**
   - **Finance:** three separate accounts (NGN, USD, GBP) that never convert into each other. Switch with `?cur=`. Budgets, the profit target and projections are NGN only.
   - **Invoices:** line and invoice discounts, and payment methods. Paystack is a payment link only; payments aren't marked paid automatically.

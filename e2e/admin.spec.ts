@@ -74,6 +74,7 @@ test("the first account becomes an Owner and lands in HQ", async ({ page }) => {
     "Contracts",
     "Talent",
     "Marketing",
+    "Blog",
     "Finance",
     "Invoices",
     "12-week plan",
@@ -982,6 +983,7 @@ const SUB_PAGES: Partial<Record<string, string[]>> = {
   team: ["/savvy-hq/team/leave"],
   marketing: ["/savvy-hq/marketing/ads", "/savvy-hq/marketing/publicity"],
   today: ["/savvy-hq/today/end"],
+  blog: ["/savvy-hq/blog/write", "/savvy-hq/blog/site"],
 };
 
 test("every role sees exactly its areas, and is turned back from the rest even by address", async ({ page, context }) => {

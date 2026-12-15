@@ -1,7 +1,8 @@
 // Who can open which part of the admin. Shared by the server (every page and action checks it)
 // and the client (the nav only lists what someone can open). Taken from HQ's ROLES, SEES_MONEY
 // and MKT_ONLY tables in c-core.js (HQ version 24), plus the two areas the merge added:
-// Visibility Sessions and the Activity log.
+// Visibility Sessions and the Activity log. The Blog came later: every staff role can write, and
+// its own Owner, Editor and Writer roles (blog-model.ts) decide who publishes.
 
 /** The sidebar's groups, in order. A group someone can open nothing in isn't shown. */
 export const NAV_GROUPS = [
@@ -28,6 +29,7 @@ export const MODULES = [
   { key: "contracts", label: "Contracts", phase: 3, group: "sales" },
   { key: "talent", label: "Talent", phase: 3, group: "growth" },
   { key: "marketing", label: "Marketing", phase: 3, group: "growth" },
+  { key: "blog", label: "Blog", phase: 6, group: "growth" },
   { key: "finance", label: "Finance", phase: 4, group: "money" },
   { key: "invoices", label: "Invoices", phase: 4, group: "money" },
   { key: "plan", label: "12-week plan", phase: 5, group: "results" },
@@ -45,7 +47,7 @@ export type ModuleKey = (typeof MODULES)[number]["key"];
 export const areaHref = (key: ModuleKey) => (key === "sessions" ? "/session-desk" : `/savvy-hq/${key}`);
 
 /** Areas that exist in this build. The rest are listed above so access rules are settled once. */
-export const BUILT: readonly ModuleKey[] = ["today", "chat", "plan", "time", "overview", "tasks", "sessions", "clients", "crm", "talent", "marketing", "finance", "invoices", "kpis", "contracts", "reports", "procedures", "team", "activity", "settings"];
+export const BUILT: readonly ModuleKey[] = ["today", "chat", "plan", "time", "overview", "tasks", "sessions", "clients", "crm", "talent", "marketing", "blog", "finance", "invoices", "kpis", "contracts", "reports", "procedures", "team", "activity", "settings"];
 
 export const ROLES = [
   "Owner",
@@ -67,7 +69,7 @@ export type Role = (typeof ROLES)[number];
 
 const ALL_STAFF: readonly ModuleKey[] = ["today", "tasks", "kpis", "procedures", "settings", "chat", "plan"];
 
-// HQ's table, unchanged. "sessions" and "activity" are added below.
+// HQ's table, unchanged. "sessions", "blog" and "activity" are added below.
 const HQ_ROLE_MODULES: Record<Role, readonly ModuleKey[]> = {
   Owner: ["today", "overview", "tasks", "clients", "crm", "talent", "marketing", "finance", "invoices", "kpis", "reports", "team", "contracts", "procedures", "settings", "chat", "plan", "time"],
   Admin: ["today", "overview", "tasks", "clients", "crm", "talent", "marketing", "invoices", "kpis", "reports", "team", "contracts", "procedures", "settings", "chat", "plan", "time"],
@@ -116,6 +118,8 @@ export function modulesFor(roles: readonly string[]): Set<ModuleKey> {
     for (const m of HQ_ROLE_MODULES[r]) out.add(m);
     // The Session Desk was open to every desk account, so every staff role keeps it. Contractors don't.
     if (r !== "Contractor") out.add("sessions");
+    // so is the Blog
+    if (r !== "Contractor") out.add("blog");
     if (r === "Owner") out.add("activity");
   }
   return out;

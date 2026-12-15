@@ -53,14 +53,14 @@ describe("role access", () => {
   });
 
   it("lists only built areas in the nav, in sidebar order", () => {
-    expect(navFor(["Owner"]).map((m) => m.key)).toEqual(["today", "overview", "tasks", "chat", "time", "crm", "sessions", "clients", "contracts", "talent", "marketing", "finance", "invoices", "plan", "kpis", "reports", "team", "procedures", "activity", "settings"]);
+    expect(navFor(["Owner"]).map((m) => m.key)).toEqual(["today", "overview", "tasks", "chat", "time", "crm", "sessions", "clients", "contracts", "talent", "marketing", "blog", "finance", "invoices", "plan", "kpis", "reports", "team", "procedures", "activity", "settings"]);
     // Finance is Owner and Finance only; Admin and Operations (EA) get Invoices without it
     expect(navFor(["Admin"]).map((m) => m.key)).toContain("invoices");
     expect(navFor(["Admin"]).map((m) => m.key)).not.toContain("finance");
     expect(navFor(["Finance"]).map((m) => m.key)).toEqual(expect.arrayContaining(["finance", "invoices"]));
     expect(navFor(["Sales"]).map((m) => m.key)).not.toContain("invoices");
     expect(navFor(["Contractor"]).map((m) => m.key)).toEqual(["today", "tasks", "chat", "plan", "kpis", "procedures", "settings"]);
-    expect(navFor(["Contributor"]).map((m) => m.key)).toEqual(["today", "tasks", "chat", "time", "sessions", "plan", "kpis", "team", "procedures", "settings"]);
+    expect(navFor(["Contributor"]).map((m) => m.key)).toEqual(["today", "tasks", "chat", "time", "sessions", "blog", "plan", "kpis", "team", "procedures", "settings"]);
   });
 
   it("groups the sidebar, each group's areas together", () => {
@@ -68,7 +68,7 @@ describe("role access", () => {
     expect(groups).toEqual(NAV_GROUPS.map((g) => g.key));
   });
 
-  it("gives every role exactly HQ v24's areas, plus Visibility Sessions (all but Contractors) and Activity (owners)", () => {
+  it("gives every role exactly HQ v24's areas, plus Visibility Sessions and the Blog (all but Contractors) and Activity (owners)", () => {
     // HQ v24's ROLES table (c-core.js), as agreed for the rebuild
     const HQ_V24: Record<string, string[]> = {
       Owner: ["today", "overview", "tasks", "clients", "crm", "talent", "marketing", "finance", "invoices", "kpis", "reports", "team", "contracts", "procedures", "settings", "chat", "plan", "time"],
@@ -87,7 +87,7 @@ describe("role access", () => {
     };
     expect(Object.keys(HQ_V24).sort()).toEqual([...ROLES].sort());
     for (const r of ROLES) {
-      const want = [...HQ_V24[r], ...(r === "Contractor" ? [] : ["sessions"]), ...(r === "Owner" ? ["activity"] : [])].sort();
+      const want = [...HQ_V24[r], ...(r === "Contractor" ? [] : ["sessions", "blog"]), ...(r === "Owner" ? ["activity"] : [])].sort();
       expect([...modulesFor([r])].sort(), r).toEqual(want);
       // the sidebar lists exactly those, nothing more
       expect(navFor([r]).map((m) => m.key).sort(), r).toEqual(want);

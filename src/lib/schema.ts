@@ -843,6 +843,42 @@ const HQ = [
   `alter table hq_fin_invoices add column if not exists pdf_url text not null default ''`,
   `alter table hq_reports add column if not exists pdf_key text not null default ''`,
   `alter table hq_reports add column if not exists pdf_url text not null default ''`,
+
+  // The Blog (The Visibility Brief). Blocks, cover, search fields, suggested reads, links and
+  // sample figures are JSON the editor owns; settings live in hq_settings under 'blog'.
+  `create table if not exists hq_blog_posts (
+    id text primary key,
+    slug text not null default '',
+    template text not null default 'brief',
+    category text not null default '',
+    title text not null default '',
+    dek text not null default '',
+    tags text not null default '',
+    ${by("author_id")},
+    status text not null default 'draft',
+    publish_at timestamptz,
+    published_at timestamptz,
+    blocks jsonb not null default '[]',
+    cover jsonb not null default '{}',
+    seo jsonb not null default '{}',
+    cta text not null default '',
+    picks jsonb not null default '[]',
+    links jsonb not null default '[]',
+    stats jsonb not null default '{}',
+    sample boolean not null default false,
+    ${stamps}, ${by("updated_by")}, ${extra}
+  )`,
+  `create unique index if not exists hq_blog_posts_slug on hq_blog_posts (slug) where slug <> ''`,
+  `create index if not exists hq_blog_posts_status on hq_blog_posts (status)`,
+  // questions HQ tracks in AI assistants, with what each one said at the last check
+  `create table if not exists hq_blog_questions (
+    id text primary key,
+    question text not null,
+    results jsonb not null default '{}',
+    checked_at date,
+    sample boolean not null default false,
+    ${stamps}, ${extra}
+  )`,
 ];
 
 export const SCHEMA: readonly string[] = [...DESK, ...PEOPLE, ...HQ];
