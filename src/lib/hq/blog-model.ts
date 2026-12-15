@@ -2,7 +2,7 @@
 // search and AI-answer checks, the structured data a post carries, and the refresh and orphan
 // flags on the Posts list. Taken from the HQ blog editor prototype. No database or React here.
 
-export const BLOG_BASE = "https://digitalsavvystudios.com";
+export const BLOG_BASE = "https://www.digitalsavvystudios.com";
 export const BLOG_PATH = "/the-visibility-brief";
 
 export const CATEGORIES = ["Growth", "Launches", "Pricing", "Brand breakdowns", "Founders", "Content"] as const;
