@@ -11,6 +11,13 @@ import { Session } from "@/components/landing/session";
 import { SiteFooter } from "@/components/landing/site-footer";
 import { Strategist } from "@/components/landing/strategist";
 import { Tickers } from "@/components/landing/tickers";
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  verification: {
+    google: "LeERi0PucwkbRxyG7yeqp8Ve938cHJXo8mln9YCFOlQ",
+  },
+};
 
 export default function Home() {
   return (
