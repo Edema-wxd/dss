@@ -97,4 +97,18 @@ describe.skipIf(!usable)("the notifications job in Postgres", () => {
     expect(outbox.some((m) => m.to === "ada@example.test")).toBe(true);
     expect(outbox.some((m) => m.to === "cy@example.test")).toBe(false);
   });
+
+  it("queues an email for the owner to every active Owner except the sender", async () => {
+    const { createUser, setUserActive } = await import("../desk/auth");
+    const di = await createUser({ name: "Di Owner", email: "di@example.test", password: "a-long-password", roles: ["Owner"] });
+    const ed = await createUser({ name: "Ed Gone", email: "ed@example.test", password: "a-long-password", roles: ["Owner"] });
+    await setUserActive(ed, false);
+    const queuedTo = async (title: string) =>
+      ((await q.query(`select to_id::int as id from hq_notify where title = $1 order by to_id`, [title])) as { id: number }[]).map((r) => r.id);
+    expect(await notify.notifyMany("owner", "Bo wants Friday off", "", "team/leave", bo)).toBe(2);
+    expect(await queuedTo("Bo wants Friday off")).toEqual([ada, di].sort((a, b) => a - b));
+    // an Owner asking doesn't get their own request, but the other Owner does
+    await notify.notifyMany("owner", "Di wants a new usual week", "", "team/leave", di);
+    expect(await queuedTo("Di wants a new usual week")).toEqual([ada]);
+  });
 });
