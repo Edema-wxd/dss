@@ -2,7 +2,8 @@
 // and the client (the nav only lists what someone can open). Taken from HQ's ROLES, SEES_MONEY
 // and MKT_ONLY tables in c-core.js (HQ version 24), plus the two areas the merge added:
 // Visibility Sessions and the Activity log. The Blog came later: every staff role can write, and
-// its own Owner, Editor and Writer roles (blog-model.ts) decide who publishes.
+// its own Owner, Editor and Writer roles (blog-model.ts) decide who publishes. Cold calling is the
+// Calling Desk, with a role of its own (Cold Caller) that opens little else.
 
 /** The sidebar's groups, in order. A group someone can open nothing in isn't shown. */
 export const NAV_GROUPS = [
@@ -25,6 +26,7 @@ export const MODULES = [
   { key: "time", label: "Attendance", phase: 5, group: "day" },
   { key: "crm", label: "CRM", phase: 3, group: "sales" },
   { key: "sessions", label: "Visibility Sessions", phase: 1, group: "sales" },
+  { key: "calling", label: "Cold calling", phase: 7, group: "sales" },
   { key: "clients", label: "Clients", phase: 3, group: "sales" },
   { key: "contracts", label: "Contracts", phase: 3, group: "sales" },
   { key: "talent", label: "Talent", phase: 3, group: "growth" },
@@ -43,11 +45,11 @@ export const MODULES = [
 
 export type ModuleKey = (typeof MODULES)[number]["key"];
 
-/** Where an area lives. Visibility Sessions is its own app, the Session Desk; the rest is DSS HQ. */
-export const areaHref = (key: ModuleKey) => (key === "sessions" ? "/session-desk" : `/savvy-hq/${key}`);
+/** Where an area lives. Visibility Sessions and cold calling are apps of their own; the rest is DSS HQ. */
+export const areaHref = (key: ModuleKey) => (key === "sessions" ? "/session-desk" : key === "calling" ? "/calling-desk" : `/savvy-hq/${key}`);
 
 /** Areas that exist in this build. The rest are listed above so access rules are settled once. */
-export const BUILT: readonly ModuleKey[] = ["today", "chat", "plan", "time", "overview", "tasks", "sessions", "clients", "crm", "talent", "marketing", "blog", "finance", "invoices", "kpis", "contracts", "reports", "procedures", "team", "activity", "settings"];
+export const BUILT: readonly ModuleKey[] = ["today", "chat", "plan", "time", "overview", "tasks", "sessions", "calling", "clients", "crm", "talent", "marketing", "blog", "finance", "invoices", "kpis", "contracts", "reports", "procedures", "team", "activity", "settings"];
 
 export const ROLES = [
   "Owner",
@@ -63,13 +65,14 @@ export const ROLES = [
   "Assistant (VA)",
   "Contributor",
   "Contractor",
+  "Cold Caller",
 ] as const;
 
 export type Role = (typeof ROLES)[number];
 
 const ALL_STAFF: readonly ModuleKey[] = ["today", "tasks", "kpis", "procedures", "settings", "chat", "plan"];
 
-// HQ's table, unchanged. "sessions", "blog" and "activity" are added below.
+// HQ's table, unchanged but for the Cold Caller row. "sessions", "blog", "calling" and "activity" are added below.
 const HQ_ROLE_MODULES: Record<Role, readonly ModuleKey[]> = {
   Owner: ["today", "overview", "tasks", "clients", "crm", "talent", "marketing", "finance", "invoices", "kpis", "reports", "team", "contracts", "procedures", "settings", "chat", "plan", "time"],
   Admin: ["today", "overview", "tasks", "clients", "crm", "talent", "marketing", "invoices", "kpis", "reports", "team", "contracts", "procedures", "settings", "chat", "plan", "time"],
@@ -84,7 +87,14 @@ const HQ_ROLE_MODULES: Record<Role, readonly ModuleKey[]> = {
   "Assistant (VA)": ["today", "tasks", "crm", "talent", "clients", "marketing", "kpis", "team", "procedures", "settings", "chat", "plan", "time"],
   Contributor: ["today", "tasks", "kpis", "team", "procedures", "settings", "chat", "plan", "time"],
   Contractor: ALL_STAFF,
+  "Cold Caller": ["today", "tasks", "chat", "time"],
 };
+
+/** Roles from outside the core team: no Session Desk, no Blog, and only their own tasks. */
+const OUTSIDE: readonly string[] = ["Contractor", "Cold Caller"];
+
+/** Who runs cold calling: adds lists, sees every prospect, gives them out and confirms sessions. */
+const CALLING_LEADS: readonly Role[] = ["Owner", "Admin", "Sales"];
 
 export const ROLE_NOTES: Record<Role, string> = {
   Owner: "Everything, including Finance, the Activity log, and adding or removing people.",
@@ -100,6 +110,7 @@ export const ROLE_NOTES: Record<Role, string> = {
   "Assistant (VA)": "Tasks, CRM, talent, the content planner and Publicity.",
   Contributor: "Their own tasks, KPIs and the team page.",
   Contractor: "Their own tasks and KPIs only. No Team list or Visibility Sessions.",
+  "Cold Caller": "The Calling Desk, their own tasks, Messages and Attendance. No CRM, clients or money.",
 };
 
 /** Roles that see money: fees, deal values, rates' totals. Everyone else sees the work without the figures. */
@@ -116,10 +127,11 @@ export function modulesFor(roles: readonly string[]): Set<ModuleKey> {
   for (const r of roles) {
     if (!isRole(r)) continue;
     for (const m of HQ_ROLE_MODULES[r]) out.add(m);
-    // The Session Desk was open to every desk account, so every staff role keeps it. Contractors don't.
-    if (r !== "Contractor") out.add("sessions");
+    // The Session Desk was open to every desk account, so every staff role keeps it. Contractors and Cold Callers don't.
+    if (!OUTSIDE.includes(r)) out.add("sessions");
     // so is the Blog
-    if (r !== "Contractor") out.add("blog");
+    if (!OUTSIDE.includes(r)) out.add("blog");
+    if (r === "Cold Caller" || CALLING_LEADS.includes(r)) out.add("calling");
     if (r === "Owner") out.add("activity");
   }
   return out;
@@ -184,5 +196,11 @@ export const canManageKpis = (roles: readonly string[]) => hasAny(roles, ["Owner
 /** Change the revenue goals, exchange rates and working hours in Settings. */
 export const canEditGoals = (roles: readonly string[]) => hasAny(roles, ["Owner", "Operations (EA)", "Operations"]);
 
-/** Contractors only ever see and change their own tasks. */
-export const ownTasksOnly = (roles: readonly string[]) => !roles.some((r) => r !== "Contractor");
+/** Contractors and Cold Callers only ever see and change their own tasks. */
+export const ownTasksOnly = (roles: readonly string[]) => !roles.some((r) => !OUTSIDE.includes(r));
+
+/** Runs the Calling Desk. Cold Callers see only unclaimed prospects and their own. */
+export const leadsCalling = (roles: readonly string[]) => hasAny(roles, CALLING_LEADS);
+
+/** Someone who is only a Cold Caller isn't shown the client list, even as names to pick from. */
+export const seesClientNames = (roles: readonly string[]) => roles.some((r) => r !== "Cold Caller");

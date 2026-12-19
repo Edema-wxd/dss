@@ -6,11 +6,12 @@ This repository holds three things, split across three branches (see [Where it r
 | --- | --- | --- |
 | **The website** | `/` | The public. Landing page, Visibility Session application form, checklist pop-up. |
 | **Session Desk** | `/session-desk` | Staff. Visibility Session applications, checklist leads, sent emails, and the settings the website reads (sessions left, waitlist, booking link). |
+| **Calling Desk** | `/calling-desk` | Cold Callers, and the Owners, Admins and Sales people who run calling. Cold outreach prospects, what to send or say next, call results and session requests. |
 | **DSS HQ** | `/savvy-hq`, or the root of `savvy-hq.digitalsavvystudios.com` | Staff. The studio's internal app: tasks, CRM, clients, talent, marketing, finance, invoices, reports, plans, attendance, leave, messages. |
 
-The Session Desk and HQ share one set of accounts, one sign-in cookie and one set of roles. The old `/admin` addresses redirect to them.
+The two desks and HQ share one set of accounts, one sign-in cookie and one set of roles. The old `/admin` addresses redirect to them.
 
-The website lives on `main`. HQ and the Session Desk live on `admin`. `dev` holds both together. **Read the [branch rules](#branch-rules) before changing anything.**
+The website lives on `main`. HQ and both desks live on `admin`. `dev` holds both together. **Read the [branch rules](#branch-rules) before changing anything.**
 
 This README is the handover document. If you are taking the project over, read [Where it runs](#where-it-runs), [Settings and secrets](#settings-and-secrets) and [Unfinished work](#unfinished-work) first.
 
@@ -155,6 +156,7 @@ src/
     api/visibility/              website form posts here; GET returns public settings
     api/cron/*                   scheduled jobs (see Scheduled jobs)
     session-desk/                Session Desk pages and sign-in
+    calling-desk/                Calling Desk pages, sign-in and actions
     savvy-hq/login               HQ sign-in (also first-Owner setup)
     savvy-hq/act/[token]         one-tap links from emails
     savvy-hq/(hq)/<area>/        one folder per HQ area, plus PDF, upload and backup routes
@@ -162,6 +164,7 @@ src/
   components/
     landing/                     website sections
     desk/                        Session Desk screens
+    calling/                     Calling Desk screens
     hq/                          HQ screens, one file per area (shell.tsx is the frame and sidebar)
     ui/                          shared shadcn/Base UI components
   lib/
@@ -191,12 +194,14 @@ Server actions do the writing. Every page and action checks the signed-in person
 ## Accounts, roles and access
 
 - Sign-in is email and password (`src/lib/desk/auth.ts`). A sign-in lasts **1 day** from the moment of signing in, and each person can be signed in on at most **2 devices**.
-- There are 13 roles (`ROLES` in `src/lib/hq/access.ts`): Owner, Admin, Finance, Operations (EA), Marketing, Operations, Project Manager, Sales, Strategist, Talent Manager, Assistant (VA), Contributor, Contractor. A person can hold several; they get every area any of their roles allows (`HQ_ROLE_MODULES`).
+- There are 14 roles (`ROLES` in `src/lib/hq/access.ts`): Owner, Admin, Finance, Operations (EA), Marketing, Operations, Project Manager, Sales, Strategist, Talent Manager, Assistant (VA), Contributor, Contractor, Cold Caller. A person can hold several; they get every area any of their roles allows (`HQ_ROLE_MODULES`).
 - **Money:** only roles in `SEES_MONEY` see money. For everyone else, amounts are removed on the server before the page is sent (`src/lib/hq/money-filter.ts`).
 - Talent Manager sees only the Publicity tab of Marketing.
-- Every staff role can open the Session Desk; Contractors can't. Activity (the audit log) is Owner only.
+- Every staff role can open the Session Desk; Contractors and Cold Callers can't.
+- Cold Callers get the Calling Desk, Today, their own Tasks, Messages and Attendance. They see unclaimed prospects and their own, never someone else's, and never a proposal value.
+- Activity (the audit log) is Owner only.
 - **Relief cover:** when someone is on approved leave, their relief officer temporarily gets the absent person's roles for those dates (one level deep; the Owner role is never lent).
-- Area permissions are tested for all 13 roles in `access.test.ts` and in the browser tests. Change them in `access.ts` only.
+- Area permissions are tested for every role in `access.test.ts` and in the browser tests. Change them in `access.ts` only.
 
 ---
 
@@ -214,6 +219,10 @@ Sidebar order, grouped as in the app:
 - **Sales and clients:**
   - **CRM:** a board. New Visibility Session applications arrive here as "New lead".
   - **Visibility Sessions:** opens the Session Desk.
+  - **Cold calling:** opens the Calling Desk.
+    - Rules (stages, touch timing, holidays, what each call result does) are in `src/lib/hq/calling-model.ts`.
+    - Prospects stay out of the CRM until they reply or ask for a session. Then they become a CRM contact, and the CRM and Session Desk decide their later stages.
+    - Lists are added from an `.xlsx` file, read in the browser (`xlsx-read.ts`, `prospect-sheet.ts`). Adding a list again refreshes research only. **Never commit a real prospect list: this repository is public.**
   - **Clients**
   - **Contracts**
 - **Talent and marketing:**

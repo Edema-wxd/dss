@@ -6,7 +6,8 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { db } from "./db";
 import { type Read, read, readOne } from "../driver";
-import { type ModuleKey, type Role, canUse, cleanRoles, isOwner, withBorrowed } from "../hq/access";
+import { type ModuleKey, type Role, areaHref, canUse, cleanRoles, isOwner, withBorrowed } from "../hq/access";
+import { loginFor } from "../routes";
 
 // Team logins for the desk. Accounts live in desk_users; a session is a random token in an
 // httpOnly cookie, stored hashed in desk_sessions so a database leak can't be replayed.
@@ -227,10 +228,10 @@ export async function requireUser(login = "/savvy-hq/login") {
 
 /**
  * For a page or action in one area: the signed-in person, sent to HQ's home if their roles don't
- * cover it. Visibility Sessions is the Session Desk, with its own sign-in page.
+ * cover it. The Session Desk and the Calling Desk have sign-in pages of their own.
  */
 export async function requireModule(mod: ModuleKey) {
-  const user = await requireUser(mod === "sessions" ? "/session-desk/login" : undefined);
+  const user = await requireUser(loginFor(areaHref(mod)));
   if (!canUse(user.roles, mod)) redirect("/savvy-hq");
   return user;
 }
