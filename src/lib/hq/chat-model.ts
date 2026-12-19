@@ -40,6 +40,13 @@ export type Look = { color?: string; wall?: string; size?: string; enter?: strin
 
 export type ChatFile = { key: string; name: string; type: string; size: number };
 
+/**
+ * A key a message can store and open: an UploadThing key, letters and digits only (see fileKey in
+ * lib/uploadthing.ts). Keys from the S3 store used before, like "chat/2026-11/<random>.ext", fail it:
+ * none were carried over, so those files show as "not carried over".
+ */
+export const isFileKey = (key: unknown): key is string => typeof key === "string" && /^[A-Za-z0-9]{24,128}$/.test(key);
+
 export type Channel = {
   id: string;
   name: string;
