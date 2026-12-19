@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buckets, finAlerts, finance, finTxns, finWindow, monthsIn, payeMonthly, prevWindow, retainerRows, sumPL, type Books, type Expense, type Income } from "./finance-model";
+import { buckets, finAlerts, finance, finTxns, finWindow, monthsIn, payeMonthly, prevWindow, retainerRows, sumPL, yearGone, ytdRevenue, type Books, type Expense, type Income } from "./finance-model";
 
 // Made-up books. None of these names or amounts are real.
 const exp = (id: string, date: string, amount: number, cat: string, acct = "business", currency = "NGN"): Expense => ({
@@ -82,6 +82,25 @@ describe("profit and loss", () => {
     const all = sumPL(monthsIn("2026-01", "2026-03").map((m) => f.plFor(m)));
     expect(all.rev).toBeCloseTo(320000 + 250000);
     expect(all.margin).toBeCloseTo((all.op / all.rev) * 100);
+  });
+});
+
+describe("the year against the annual goal", () => {
+  it("adds up January to this month, each account on its own", () => {
+    const f = finance(books());
+    expect(ytdRevenue(f, "2026-03-15")).toBe(320000 + 0 + f.plFor("2026-03").rev);
+    expect(ytdRevenue(finance(books(), "USD"), "2026-03-15")).toBe(100); // the dollar invoice, less VAT
+  });
+  it("starts again each January", () => {
+    const last = inc("last-year", "2025-12-20", 999999, "services");
+    const b = books({ today: "2026-01-31", income: [last, inc("fees", "2026-01-15", 300000, "services")], expenses: [], clients: [] });
+    expect(ytdRevenue(finance(b), "2026-01-31")).toBe(300000);
+  });
+  it("knows how much of the year has gone, leap years included", () => {
+    expect(yearGone("2026-01-01")).toBeCloseTo(1 / 365);
+    expect(yearGone("2026-12-31")).toBe(1);
+    expect(yearGone("2028-12-31")).toBe(1);
+    expect(yearGone("2028-02-29")).toBeCloseTo(60 / 366);
   });
 });
 
