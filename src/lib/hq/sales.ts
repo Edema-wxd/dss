@@ -110,7 +110,10 @@ export function activityStmt(actor: { id: number; name: string; email: string },
 export async function timeline(refType: string, refId: string): Promise<TimelineEntry[]> {
   const rows = await (await db()).query(
     `select id::int, ${iso("at")} as at, actor, coalesce(nullif(split_part(action, '.', 2), ''), action) as type, summary as text
-     from desk_audit where ref_type = $1 and ref_id = $2 order by at desc limit 60`,
+     from desk_audit where (ref_type = $1 and ref_id = $2)
+       -- a lead from the Calling Desk brings along what happened there
+       or ($1 = 'contact' and ref_type = 'prospect' and ref_id in (select id from hq_prospects where contact_id = $2))
+     order by desk_audit.at desc, desk_audit.id desc limit 60`,
     [refType, refId],
   );
   return rows as TimelineEntry[];

@@ -102,12 +102,13 @@ export async function setupFirstUser(_: ActionResult | null, form: FormData): Pr
   redirect("/savvy-hq");
 }
 
-/** Signs out of both HQ and the Session Desk (one session), back to the sign-in page of the area you were in. */
+/** Signs out of HQ and both desks (one session), back to the sign-in page of the area you were in. */
 export async function logout(form?: FormData) {
   const user = await currentUser();
   if (user) await audit(user, "auth.logout", user.email, `${user.name} signed out`);
   await signOut();
-  redirect(form?.get("from") === "desk" ? "/session-desk/login" : "/savvy-hq/login");
+  const from = form?.get("from");
+  redirect(from === "desk" ? "/session-desk/login" : from === "calling" ? "/calling-desk/login" : "/savvy-hq/login");
 }
 
 /* ── Applications ────────────────────────────────────────────────────── */

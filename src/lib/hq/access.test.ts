@@ -11,16 +11,18 @@ import {
   cleanRoles,
   effectiveRoles,
   isOwner,
+  leadsCalling,
   marketingTabsFor,
   modulesFor,
   navFor,
   ownTasksOnly,
+  seesClientNames,
   seesMoney,
 } from "./access";
 
 describe("role access", () => {
-  it("covers all 13 HQ roles", () => {
-    expect(ROLES).toHaveLength(13);
+  it("covers HQ's 13 roles and the Cold Caller", () => {
+    expect(ROLES).toHaveLength(14);
   });
 
   it("gives a Contractor only HQ's short list, without Team or Visibility Sessions", () => {
@@ -38,8 +40,8 @@ describe("role access", () => {
     expect(ROLES.filter((r) => canUse([r], "activity"))).toEqual(["Owner"]);
   });
 
-  it("keeps Visibility Sessions open to every staff role, as the old desk was", () => {
-    expect(ROLES.filter((r) => !canUse([r], "sessions"))).toEqual(["Contractor"]);
+  it("keeps Visibility Sessions open to every staff role but Contractors and Cold Callers", () => {
+    expect(ROLES.filter((r) => !canUse([r], "sessions"))).toEqual(["Contractor", "Cold Caller"]);
   });
 
   it("gives someone with two roles both sets of areas", () => {
@@ -53,7 +55,7 @@ describe("role access", () => {
   });
 
   it("lists only built areas in the nav, in sidebar order", () => {
-    expect(navFor(["Owner"]).map((m) => m.key)).toEqual(["today", "overview", "tasks", "chat", "time", "crm", "sessions", "clients", "contracts", "talent", "marketing", "blog", "finance", "invoices", "plan", "kpis", "reports", "team", "procedures", "activity", "settings"]);
+    expect(navFor(["Owner"]).map((m) => m.key)).toEqual(["today", "overview", "tasks", "chat", "time", "crm", "sessions", "calling", "clients", "contracts", "talent", "marketing", "blog", "finance", "invoices", "plan", "kpis", "reports", "team", "procedures", "activity", "settings"]);
     // Finance is Owner and Finance only; Admin and Operations (EA) get Invoices without it
     expect(navFor(["Admin"]).map((m) => m.key)).toContain("invoices");
     expect(navFor(["Admin"]).map((m) => m.key)).not.toContain("finance");
@@ -68,7 +70,7 @@ describe("role access", () => {
     expect(groups).toEqual(NAV_GROUPS.map((g) => g.key));
   });
 
-  it("gives every role exactly HQ v24's areas, plus Visibility Sessions and the Blog (all but Contractors) and Activity (owners)", () => {
+  it("gives every role exactly HQ v24's areas, plus Visibility Sessions and the Blog (staff), cold calling (its own role and leads) and Activity (owners)", () => {
     // HQ v24's ROLES table (c-core.js), as agreed for the rebuild
     const HQ_V24: Record<string, string[]> = {
       Owner: ["today", "overview", "tasks", "clients", "crm", "talent", "marketing", "finance", "invoices", "kpis", "reports", "team", "contracts", "procedures", "settings", "chat", "plan", "time"],
@@ -84,10 +86,11 @@ describe("role access", () => {
       "Assistant (VA)": ["today", "tasks", "crm", "talent", "clients", "marketing", "kpis", "team", "procedures", "settings", "chat", "plan", "time"],
       Contributor: ["today", "tasks", "kpis", "team", "procedures", "settings", "chat", "plan", "time"],
       Contractor: ["today", "tasks", "kpis", "procedures", "settings", "chat", "plan"],
+      "Cold Caller": ["today", "tasks", "chat", "time"],
     };
     expect(Object.keys(HQ_V24).sort()).toEqual([...ROLES].sort());
     for (const r of ROLES) {
-      const want = [...HQ_V24[r], ...(r === "Contractor" ? [] : ["sessions", "blog"]), ...(r === "Owner" ? ["activity"] : [])].sort();
+      const want = [...HQ_V24[r], ...(r === "Contractor" || r === "Cold Caller" ? [] : ["sessions", "blog"]), ...(["Owner", "Admin", "Sales", "Cold Caller"].includes(r) ? ["calling"] : []), ...(r === "Owner" ? ["activity"] : [])].sort();
       expect([...modulesFor([r])].sort(), r).toEqual(want);
       // the sidebar lists exactly those, nothing more
       expect(navFor([r]).map((m) => m.key).sort(), r).toEqual(want);
@@ -171,6 +174,16 @@ describe("Phase 2 permissions", () => {
     expect(ownTasksOnly(["Contractor"])).toBe(true);
     expect(ownTasksOnly(["Contractor", "Sales"])).toBe(false);
     expect(ownTasksOnly(["Contributor"])).toBe(false);
+    expect(ownTasksOnly(["Cold Caller"])).toBe(true);
+    expect(ownTasksOnly(["Cold Caller", "Contractor"])).toBe(true);
+  });
+
+  it("keeps a Cold Caller to the Calling Desk and the basics: no CRM, clients, money or client names", () => {
+    expect(navFor(["Cold Caller"]).map((m) => m.key)).toEqual(["today", "tasks", "chat", "time", "calling"]);
+    expect(seesMoney(["Cold Caller"])).toBe(false);
+    expect(seesClientNames(["Cold Caller"])).toBe(false);
+    expect(seesClientNames(["Cold Caller", "Contributor"])).toBe(true);
+    expect(ROLES.filter((r) => leadsCalling([r]))).toEqual(["Owner", "Admin", "Sales"]);
   });
 
   it("keeps the Command centre away from Contributors and Contractors", () => {

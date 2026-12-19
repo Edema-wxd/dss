@@ -10,7 +10,7 @@ import * as plan from "@/lib/hq/plan";
 import { type Cycle, currentCycle, leadsPlan, weekNo } from "@/lib/hq/plan-model";
 import { lagosToday } from "@/lib/hq/work";
 
-const contractorOnly = (roles: readonly string[]) => roles.length > 0 && roles.every((r) => r === "Contractor");
+const contractorOnly = (roles: readonly string[]) => roles.length > 0 && roles.every((r) => r === "Contractor" || r === "Cold Caller");
 
 /**
  * Where each goal is now. Goals that track HQ numbers count them since the cycle began; revenue

@@ -70,6 +70,7 @@ test("the first account becomes an Owner and lands in HQ", async ({ page }) => {
     "Attendance",
     "CRM",
     "Visibility Sessions",
+    "Cold calling",
     "Clients",
     "Contracts",
     "Talent",
