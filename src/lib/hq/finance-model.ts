@@ -719,6 +719,15 @@ function addMonthsDay(key: string, n: number) {
 /** Year-to-date profit as the books report it: whole months from January to the books month. */
 export const ytdProfit = (f: Finance, toMonth: string) => sumPL(monthsIn(`${toMonth.slice(0, 4)}-01`, toMonth).map((m) => f.plFor(m))).op;
 
+/** Revenue from January to this month, counted the way each month's revenue is. Needs the full books: without the ledger, past months have no retainers or other income. */
+export const ytdRevenue = (f: Finance, today: string) => monthsIn(`${today.slice(0, 4)}-01`, today).reduce((t, m) => t + f.revenueFor(m).total, 0);
+
+/** How much of the year has gone by the end of `today`, from 0 to 1. */
+export function yearGone(today: string) {
+  const y = Number(today.slice(0, 4));
+  return (dayDiff(`${y}-01-01`, today) + 1) / dayDiff(`${y}-01-01`, `${y + 1}-01-01`);
+}
+
 /** PAYE on a monthly salary, from Nigeria's annual bands. */
 export function payeMonthly(monthly: number) {
   const bands: [number, number][] = [

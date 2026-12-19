@@ -13,7 +13,7 @@ import { canUse, isOwner, seesMoney } from "@/lib/hq/access";
 import { type Read, combine, readAll } from "@/lib/driver";
 import { contactsRead, generalRead, getStandups, kpiStates, listClients, listKpis, listPeople, liveDeals, tasksRead } from "@/lib/hq/data";
 import { type LoadedBooks, booksRead } from "@/lib/hq/finance";
-import { finance } from "@/lib/hq/finance-model";
+import { finance, yearGone, ytdRevenue } from "@/lib/hq/finance-model";
 import { CURRENCIES, byCur } from "@/lib/hq/money";
 import { addDays, compactEach, compactMoney, compactNaira, lagosToday, longDate, personScore, relDay } from "@/lib/hq/work";
 
@@ -56,9 +56,15 @@ async function Overview() {
     const user = await requireModule("overview");
     const today = lagosToday();
     // Everything starts at once. Money tiles for anyone with Invoices access (HQ's finOK); without
-    // Finance they count invoices only. Tasks, contacts, the books and the monthly goal come in one round trip.
-    const figures: Read<{ books: LoadedBooks; goal: number } | null> = canUse(user.roles, "invoices")
-      ? combine([booksRead(canUse(user.roles, "finance"), today), generalRead], ([books, general]) => ({ books, goal: Number(general.monthlyGoal) || 20000000 }))
+    // Finance they count invoices only, so the year's revenue (which needs every past month's books) is
+    // left out. Tasks, contacts, the books and the goals come in one round trip.
+    const ledger = canUse(user.roles, "finance");
+    const figures: Read<{ books: LoadedBooks; goal: number; yearGoal: number } | null> = canUse(user.roles, "invoices")
+      ? combine([booksRead(ledger, today), generalRead], ([books, general]) => ({
+          books,
+          goal: Number(general.monthlyGoal) || 20000000,
+          yearGoal: Number(general.annualGoal) || 240000000,
+        }))
       : combine([], () => null);
     const [[tasks, contacts, numbers], people, standups, clients, deals, kpis, contracts] = await Promise.all([
       db().then((q) => readAll(q, [tasksRead({ doneSince: addDays(today, -6) }), contactsRead(), figures])),
@@ -71,7 +77,14 @@ async function Overview() {
     ]);
     const contractAlerts = contracts ? contracts.map((c) => ({ c, s: contractState(c, today) })).filter(({ s }) => s.k === "decide" || s.k === "lapsed") : [];
     // One set of figures per account; naira leads, dollars and pounds show underneath when there's any.
-    const fin = numbers ? { accounts: CURRENCIES.map((c) => finance(numbers.books, c).finStats()), goal: numbers.goal } : null;
+    const accounts = numbers ? CURRENCIES.map((c) => finance(numbers.books, c)) : [];
+    const fin = numbers
+      ? {
+          accounts: accounts.map((f) => f.finStats()),
+          goal: numbers.goal,
+          year: ledger ? { goal: numbers.yearGoal, gone: yearGone(today) * 100, revs: accounts.map((f) => ({ cur: f.cur, rev: ytdRevenue(f, today) })) } : null,
+        }
+      : null;
     v = { user, today, people: people.filter((p) => p.active), standups, tasks, contacts, clients, deals, contractAlerts, kpis, fin };
   } catch (e) {
     if (e instanceof NotConfiguredError) return <DeskSetupNotice />;
@@ -87,6 +100,9 @@ async function Overview() {
   const pipeline = byCur(openSales, (c) => c.currency, (c) => c.value);
   const ngn = fin?.accounts[0];
   const others = fin?.accounts.slice(1) ?? [];
+  const year = fin?.year;
+  const yearRev = year?.revs[0].rev ?? 0;
+  const yearPct = year ? (yearRev / year.goal) * 100 : 0;
   const overdueInvoices = fin?.accounts.reduce((t, a) => t + a.overdue, 0) ?? 0;
   const wonMonth = sales.filter((c) => c.stage === "won" && c.wonAt.slice(0, 7) === today.slice(0, 7));
   const overdueFollowUps = contacts.filter((c) => c.nextDate && c.nextDate < today && !["won", "lost", "nofit"].includes(c.stage));
@@ -147,6 +163,24 @@ async function Overview() {
                   </span>
                 ))}
             </Stat>
+            {year && (
+              <Stat
+                label="DSS revenue this year"
+                value={compactNaira(yearRev)}
+                sub={`${Math.round(yearPct)}% of the ${compactNaira(year.goal)} goal · ${Math.round(year.gone)}% of the year gone`}
+              >
+                {/* coloured by pace: green when revenue is as far along as the year is */}
+                <Bar pct={yearPct} tone={yearPct >= Math.min(100, year.gone) ? "ok" : yearPct >= year.gone * 0.6 ? "warn" : "bad"} label="Revenue against the annual goal" />
+                {year.revs
+                  .slice(1)
+                  .filter((a) => Math.abs(a.rev) >= 0.5)
+                  .map((a) => (
+                    <span key={a.cur} className="text-sm text-slate">
+                      {a.cur} account: {compactMoney(a.rev, a.cur)} revenue
+                    </span>
+                  ))}
+              </Stat>
+            )}
             <Stat label="Outstanding" value={compactNaira(ngn.out)} sub={overdueInvoices ? `${overdueInvoices} overdue invoice${overdueInvoices === 1 ? "" : "s"}` : "nothing overdue"}>
               {others
                 .filter((a) => Math.abs(a.out) >= 0.5)
