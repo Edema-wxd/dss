@@ -63,7 +63,7 @@ async function lead() {
 }
 
 /** People on the plan: active, and not Contractors. */
-const onPlan = (people: readonly data.Person[]) => people.filter((p) => p.active && !(p.roles.length > 0 && p.roles.every((r) => r === "Contractor")));
+const onPlan = (people: readonly data.Person[]) => people.filter((p) => p.active && !(p.roles.length > 0 && p.roles.every((r) => r === "Contractor" || r === "Cold Caller")));
 
 async function planPeople() {
   return onPlan(await data.listPeople());

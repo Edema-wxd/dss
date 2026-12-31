@@ -1,9 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { HQ, isAreaPath, isHqHost, loginFor, movedFrom, onHqHost } from "@/lib/routes";
 
-// Two signed-in areas share one account and one session cookie:
+// Three signed-in areas share one account and one session cookie:
 //   /savvy-hq      DSS HQ
 //   /session-desk  the Visibility Sessions desk
+//   /calling-desk  the cold calling desk
 // This is an optimistic check only: no desk cookie, straight to that area's sign-in page. The
 // real check (a valid, unexpired session in the database, and roles that cover the area) happens
 // in the page and every server action. One-tap links from HQ emails (/savvy-hq/act/...) carry
@@ -40,6 +41,8 @@ export const config = {
     "/savvy-hq/:path*",
     "/session-desk",
     "/session-desk/:path*",
+    "/calling-desk",
+    "/calling-desk/:path*",
     // every page on HQ's own address, but not Next's built files
     { source: "/((?!_next/static|_next/image).*)", has: [{ type: "host", value: "savvy-hq\\..*" }] },
   ],

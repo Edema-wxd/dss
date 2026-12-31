@@ -201,6 +201,7 @@ export const KPI_TEMPLATES: Record<string, [string, string, number, string, stri
   Operations: [["Client deliverables on time", "percent", 95, "month", "manual"], ["Tasks completed", "number", 15, "week", "auto_tasks"], ["Contracts renewed before the notice date", "percent", 100, "month", "manual"]],
   "Project Manager": [["Projects delivered on time", "percent", 95, "month", "manual"], ["Overdue tasks across the team", "number", 3, "week", "manual"], ["Client updates logged each week", "number", 5, "week", "manual"]],
   Sales: [["Follow-ups logged", "number", 30, "week", "auto_touches"], ["Discovery calls booked", "number", 6, "month", "manual"], ["Proposals sent", "number", 4, "month", "manual"], ["New clients won", "number", 2, "month", "auto_won"]],
+  "Cold Caller": [["Calls made", "number", 50, "week", "manual"], ["Visibility Sessions requested", "number", 3, "month", "manual"], ["Tasks completed", "number", 5, "week", "auto_tasks"]],
   Contributor: [["Deliverables delivered on time", "percent", 100, "month", "manual"], ["Tasks completed", "number", 10, "week", "auto_tasks"]],
   Admin: [["Tasks completed", "number", 15, "week", "auto_tasks"], ["Client health on track", "percent", 100, "month", "manual"], ["Follow-ups logged", "number", 25, "week", "auto_touches"]],
   Finance: [["Expenses logged within 48 hours", "percent", 100, "month", "manual"], ["Invoices sent by the 1st working day", "percent", 100, "month", "manual"], ["Month closed and report filed by the 5th", "percent", 100, "month", "manual"]],

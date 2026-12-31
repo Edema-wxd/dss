@@ -11,7 +11,7 @@ export const siteUrl = () => (process.env.SITE_URL || "https://www.digitalsavvys
 
 /**
  * The statement that queues one email for each of `toIds` who wants update emails, skipping the
- * sender. For `batch()` alongside the change it reports. `"owner"` means every active Owner.
+ * sender. `path` is an HQ page, or a full /calling-desk address. For `batch()` alongside the change it reports. `"owner"` means every active Owner.
  */
 export function notifyStmt(toIds: readonly (number | null | undefined)[] | "owner", title: string, body: string, path: string, fromId: number | null = null): [string, unknown[]] {
   const to = toIds === "owner" ? null : [...new Set(toIds.filter((id): id is number => !!id))];
@@ -21,7 +21,7 @@ export function notifyStmt(toIds: readonly (number | null | undefined)[] | "owne
      where u.id = any(coalesce($2::int[], array(select id from desk_users where 'Owner' = any(roles) and active)))
        and u.active and u.notify_mode not in ('off', 'digest') and u.id is distinct from $3::int
      returning to_id`,
-    [newId(), to, fromId, title.slice(0, 300), body.slice(0, 4000), `${siteUrl()}/savvy-hq/${path.replace(/^\//, "")}`],
+    [newId(), to, fromId, title.slice(0, 300), body.slice(0, 4000), `${siteUrl()}${path.startsWith("/calling-desk") ? path : `/savvy-hq/${path.replace(/^\//, "")}`}`],
   ];
 }
 

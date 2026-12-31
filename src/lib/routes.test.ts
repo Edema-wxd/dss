@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { isHqHost, loginFor, movedFrom, onHqHost, safeNext } from "./routes";
 
-describe("HQ and the Session Desk", () => {
+describe("HQ and its desks", () => {
   it("moves old /admin addresses to their new home", () => {
     expect(movedFrom("/admin")).toBe("/savvy-hq");
     expect(movedFrom("/admin/tasks")).toBe("/savvy-hq/tasks");
@@ -14,12 +14,14 @@ describe("HQ and the Session Desk", () => {
     expect(loginFor("/session-desk")).toBe("/session-desk/login");
     expect(loginFor("/session-desk/anything")).toBe("/session-desk/login");
     expect(loginFor("/savvy-hq/tasks")).toBe("/savvy-hq/login");
+    expect(loginFor("/calling-desk")).toBe("/calling-desk/login");
     expect(loginFor("/session-desks")).toBe("/savvy-hq/login");
   });
 
-  it("only goes back to one of the two areas after signing in", () => {
+  it("only goes back to one of the areas after signing in", () => {
     expect(safeNext("/session-desk")).toBe("/session-desk");
     expect(safeNext("/savvy-hq/tasks")).toBe("/savvy-hq/tasks");
+    expect(safeNext("/calling-desk")).toBe("/calling-desk");
     expect(safeNext("/session-desk/login")).toBe("/session-desk");
     expect(safeNext("https://example.test")).toBe("/savvy-hq");
     expect(safeNext("//example.test")).toBe("/savvy-hq");
@@ -38,6 +40,7 @@ describe("HQ and the Session Desk", () => {
     expect(onHqHost("/login")).toBe("/savvy-hq/login");
     expect(onHqHost("/savvy-hq/finance")).toBe("/savvy-hq/finance");
     expect(onHqHost("/session-desk")).toBe("/session-desk");
+    expect(onHqHost("/calling-desk")).toBe("/calling-desk");
     expect(onHqHost("/api/cron/notifications")).toBe("/api/cron/notifications");
     expect(onHqHost("/savvy-hq-sw.js")).toBe("/savvy-hq-sw.js");
     expect(onHqHost("/hq.webmanifest")).toBe("/hq.webmanifest");

@@ -1,7 +1,7 @@
 import "server-only";
 import { connection } from "next/server";
 import type { DeskUser } from "../desk/auth";
-import { ownTasksOnly } from "./access";
+import { ownTasksOnly, seesClientNames } from "./access";
 import { listClients, listPeople } from "./data";
 import { lagosToday } from "./work";
 
@@ -16,7 +16,7 @@ export async function loadWork(user: DeskUser, today?: string, clientList?: Prom
   const [people, clients] = await Promise.all([listPeople(), clientList ?? listClients()]);
   return {
     people: people.filter((p) => p.active).map((p) => ({ id: p.id, name: p.name })),
-    clients: clients.filter((c) => c.status !== "ended").map((c) => ({ id: c.id, name: c.name })),
+    clients: (seesClientNames(user.roles) ? clients : []).filter((c) => c.status !== "ended").map((c) => ({ id: c.id, name: c.name })),
     me: { id: user.id, name: user.name },
     today: today ?? lagosToday(),
     ownOnly: ownTasksOnly(user.roles),
